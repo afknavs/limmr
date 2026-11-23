@@ -244,6 +244,9 @@ public actor DemoBackend: Backend {
   private var agents = DemoData.agents
   private var permissions: [String: Permissions] = [:]
   private var approvals = DemoData.approvals
+  private var nativeHistory: [OutboxItem] = []
+  private var optins: [FirstContactOptin] = []
+  private var usesNativeFixtures = false
   private var activity = DemoData.activity
   private var people = DemoData.people
   private var facts = DemoData.facts
@@ -285,8 +288,15 @@ public actor DemoBackend: Backend {
   private var ownerProfile = OwnerProfile.sample
   private var n1ReadyShape = false
   public init(n1ReadyShape: Bool = false, waitingCount: Int? = nil, structurePlacements: Bool = false,
-    unnamedEffortsOnly: Bool = false, dotState: String = "never", u2Archived: Bool = false) {
+    unnamedEffortsOnly: Bool = false, dotState: String = "never", u2Archived: Bool = false, waNative: Bool = false) {
     dotSync = .demo(dotState)
+    if waNative {
+      usesNativeFixtures = true
+      approvals = WANativeDemo.approvals
+      nativeHistory = WANativeDemo.history
+      optins = WANativeDemo.optins
+      activity += WANativeDemo.authorizationActivity
+    }
     if u2Archived {
       var detail = DemoCircles.details[0]
       detail.circle.id = "archived-reading"
@@ -330,6 +340,55 @@ public actor DemoBackend: Backend {
       }
     }
   }
+  private func waNativeRequest(_ path: String, route: String, parts: [String], method: String, body: Data?) throws -> Data {
+    var items = approvals.map { approval in
+      WANativeDemo.outboxItem(approval, agentName: agents.first { $0.id == approval.agentId }?.name)
+    } + nativeHistory
+    switch (method, route) {
+    case ("GET", "/v1/outbox"):
+      let filter = URLComponents(string: path)?.queryItems?.first { $0.name == "lifecycle" }?.value
+      if let filter { items = items.filter { filter.split(separator: ",").contains(Substring($0.lifecycle.rawValue)) } }
+      return try Wire.data(OutboxResponse(items: Array(items.prefix(50))))
+    case ("GET", "/v1/outbox/counts"):
+      return try Wire.data(OutboxCounts(pendingApproval: items.filter { $0.lifecycle == .pendingApproval }.count,
+                                      failed24h: items.filter { $0.lifecycle == .failed }.count,
+                                      expired24h: items.filter { $0.lifecycle == .expired }.count))
+    case ("GET", "/v1/first-contact/optins"):
+      return try Wire.data(FirstContactOptinsResponse(optins: optins, accountJid: WANativeDemo.account))
+    case ("POST", "/v1/first-contact/optins"):
+      let input = try Wire.decode(NewFirstContactOptin.self, from: body ?? Data())
+      guard agents.contains(where: { $0.id == input.agentId && $0.enabled && $0.permissions?.requestSend == true }),
+            !input.keyId.isEmpty, Data(base64Encoded: input.publicKey)?.count == 32 else { throw BackendError.http(400) }
+      guard !optins.contains(where: { $0.agentId == input.agentId && $0.keyId == input.keyId && $0.revokedAt == nil }) else {
+        throw BackendError.http(409)
+      }
+      let item = FirstContactOptin(id: UUID().uuidString, agentId: input.agentId, accountJid: WANativeDemo.account,
+                                   keyId: input.keyId, publicKey: input.publicKey, label: input.label, createdAt: DemoData.now)
+      optins.append(item)
+      return try Wire.data(item)
+    default: break
+    }
+    if method == "POST", parts.count == 4, parts[1] == "outbox", parts[3] == "cancel" {
+      guard var item = items.first(where: { $0.id == parts[2] }) else { throw BackendError.http(404) }
+      if item.lifecycle == .canceled { return try Wire.data(item) }
+      guard [.draft, .pendingApproval].contains(item.lifecycle) else { throw BackendError.http(409) }
+      item.lifecycle = .canceled
+      item.canceledBy = "You"
+      if let index = approvals.firstIndex(where: { $0.id == item.approvalId }) {
+        approvals[index].state = "canceled"
+        approvals[index].lifecycle = .canceled
+      }
+      if let index = nativeHistory.firstIndex(where: { $0.id == item.id }) { nativeHistory[index] = item }
+      return try Wire.data(item)
+    }
+    if method == "POST", parts.count == 5, parts[1] == "first-contact", parts[2] == "optins", parts[4] == "revoke",
+       let index = optins.firstIndex(where: { $0.id == parts[3] }) {
+      optins[index].revokedAt = DemoData.now
+      return try Wire.data(optins[index])
+    }
+    throw BackendError.http(404)
+  }
+
   public func request(_ path: String, method: String, body: Data?) async throws -> Data {
     if path.hasPrefix("/v1/sync") {
       if method == "DELETE" { dotSync = .demo("never") }
@@ -344,6 +403,21 @@ public actor DemoBackend: Backend {
     let route = String(path.split(separator: "?").first ?? "")
     let parts = route.split(separator: "/").map { String($0).removingPercentEncoding ?? String($0) }
     let object = (try? JSONSerialization.jsonObject(with: body ?? Data())) as? [String: Any] ?? [:]
+    if parts.count >= 2, ["outbox", "first-contact"].contains(parts[1]) {
+      return try waNativeRequest(path, route: route, parts: parts, method: method, body: body)
+    }
+    if method == "GET", usesNativeFixtures, parts.count == 3, parts[1] == "groups", parts[2] == WANativeDemo.groupID {
+      let group = PeopleGroup(jid: WANativeDemo.groupID, name: "Design Club", description: "", memberCount: 3, iAmAdmin: true)
+      return try Wire.data(GroupDetail(recent: WANativeDemo.messages, group: group, members: [], facts: []))
+    }
+    if method == "GET", parts.count == 4, parts[1] == "groups", parts[3] == "members" {
+      guard usesNativeFixtures, parts[2] == WANativeDemo.groupID else { throw BackendError.http(404) }
+      return try Wire.data(WANativeDemo.group)
+    }
+    if method == "GET", parts.count == 3, parts[1] == "approvals" {
+      guard let approval = approvals.first(where: { $0.id == parts[2] }) else { throw BackendError.http(404) }
+      return try Wire.data(approval)
+    }
     if route == "/v1/settings/people/contacts" {
       if method == "PUT", let body { contactsState = try Wire.decode(ContactsDemoState.self, from: body) }
       return try Wire.data(contactsState)
@@ -890,7 +964,8 @@ public actor DemoBackend: Backend {
     case ("GET", "/v1/status"):
       return try Wire.data(
         Status(
-          linked: true, connected: true, accountName: "Alex",
+          accountJid: usesNativeFixtures ? WANativeDemo.account : nil,
+          linked: true, connected: true, accountName: usesNativeFixtures ? "Sam Owner" : "Alex",
           pendingApprovals: approvals.filter(\.isPending).count,
           agents: agents.map { .init(name: $0.name, lastSeenAt: $0.lastSeenAt) }, health: "warn"))
     case ("GET", "/v1/agents"): return try Wire.data(["agents": agents])
@@ -1017,7 +1092,7 @@ public actor DemoBackend: Backend {
       return try Wire.data(
         MessagesResponse(
           messages: Array(
-            DemoData.messages.filter {
+            (DemoData.messages + (usesNativeFixtures ? WANativeDemo.messages : [])).filter {
               (id == nil || $0.id == id) && (chat == nil || $0.chatJid == chat)
             }.sorted { $0.timestamp > $1.timestamp }.prefix(
               Int(query?.first { $0.name == "limit" }?.value ?? "50") ?? 50))))

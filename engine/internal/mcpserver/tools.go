@@ -148,6 +148,8 @@ func LegacyCatalog() []Tool {
 			props := xs[i].InputSchema["properties"].(map[string]any)
 			props["task_id"] = map[string]any{"type": "string"}
 			props["owner_instruction"] = map[string]any{"type": "string", "minLength": 1, "maxLength": 500, "description": "Quote the owner's words authorizing this send. Only own-preset AIs may send directly with this."}
+			props["owner_authorization"] = map[string]any{"type": "string"}
+			props["allow_repeat"] = map[string]any{"type": "boolean"}
 			props["queue_for_approval"] = map[string]any{"type": "boolean", "description": "True only when the owner asked to review in Limmr first."}
 		}
 		if xs[i].Name == "update_owner_profile" {
@@ -733,10 +735,14 @@ func (s *Service) callLegacy(ctx context.Context, a model.Agent, name string, ar
 				act.ChatJIDs = append(act.ChatJIDs, m.ChatJID)
 			}
 		}
+		hidden := s.Hub.HiddenChatAccess()
 		for i := range ms {
 			ms[i], e = s.Hub.Attribute(ms[i])
 			if e != nil {
 				return nil, e
+			}
+			if err := s.Hub.ReadNative(&ms[i], hidden); err != nil {
+				return nil, err
 			}
 			ms[i] = model.CompactMessage(ms[i])
 		}
@@ -886,23 +892,12 @@ func (s *Service) callLegacy(ctx context.Context, a model.Agent, name string, ar
 		}
 		return map[string]string{"path": path}, nil
 	case "check_send":
-		if e := s.Hub.Expire(); e != nil {
-			return nil, e
+		d, err := s.Hub.SendStatus(a, "", args.str("approval_id"), "")
+		if err != nil {
+			return nil, err
 		}
-		var d model.Draft
-		if e := s.Hub.Repo.Get("drafts", args.str("approval_id"), &d); e == nil {
-			if d.AgentID != id || !s.Hub.CanChat(&a, d.ChatJID) {
-				return nil, model.ErrNotFound
-			}
-			act.ChatJIDs = []string{d.ChatJID}
-			return s.Hub.SendStatus(a, "", d.ID, "")
-		}
-		var ap model.Approval
-		if e := s.Hub.Repo.Get("approvals", args.str("approval_id"), &ap); e != nil || ap.AgentID != id || !s.Hub.CanChat(&a, ap.ChatJID) {
-			return nil, model.ErrNotFound
-		}
-		act.ChatJIDs = []string{ap.ChatJID}
-		return s.Hub.SendStatus(a, "", ap.ID, "")
+		act.ChatJIDs = []string{d.ChatJID}
+		return d, nil
 	case "my_activity":
 		return s.Hub.Activity(&a, hub.ActivityFilter{Kind: args.str("kind"), Chat: chat, Before: int64(args.num("before", 0)), Limit: args.num("limit", 50)})
 	}

@@ -105,6 +105,14 @@ func (l *Live) Close() error {
 	l.closed = true
 	return l.container.Close()
 }
+func (l *Live) LinkedAccount() string {
+	l.mu.RLock()
+	defer l.mu.RUnlock()
+	if l.loggedOut || l.Client.Store.ID == nil {
+		return ""
+	}
+	return l.Client.Store.ID.ToNonAD().String()
+}
 func (l *Live) Linked() bool {
 	l.mu.RLock()
 	defer l.mu.RUnlock()
@@ -389,7 +397,8 @@ func (l *Live) event(evt any) {
 			_ = l.Messages.PutChat(model.Chat{JID: resolved.String(), Name: conv.GetDisplayName()})
 			_ = l.Messages.Ephemeral(resolved.String(), conv.GetEphemeralExpiration(), conv.GetEphemeralSettingTimestamp())
 			_, _ = l.Messages.DB.Exec("UPDATE chats SET unread_count=? WHERE jid=?", conv.GetUnreadCount(), resolved.String())
-			batch := []*events.Message{}
+			type historyMessage struct{ canonical, original *events.Message }
+			batch := []historyMessage{}
 			for _, m := range conv.Messages {
 				if m == nil || m.Message == nil {
 					continue
@@ -398,6 +407,7 @@ func (l *Live) event(evt any) {
 				if e != nil {
 					continue
 				}
+				original := *msg
 				alt := msg.Info.SenderAlt
 				if msg.Info.IsFromMe {
 					alt = msg.Info.RecipientAlt
@@ -418,14 +428,14 @@ func (l *Live) event(evt any) {
 				if msg.Info.VerifiedName != nil && !msg.Info.IsFromMe {
 					l.business(ctx, msg.Info.Sender, msg.Info.PushName)
 				}
-				batch = append(batch, msg)
+				batch = append(batch, historyMessage{msg, &original})
 			}
 			// Bound transactions so the reader can run between busy group chunks.
 			for start := 0; start < len(batch); start += 200 {
 				end := min(start+200, len(batch))
 				_ = l.Messages.Batch(func(store *Store) error {
 					for _, msg := range batch[start:end] {
-						if e := l.ingestInto(ctx, msg, false, store); e != nil {
+						if e := l.ingestWithOriginal(ctx, msg.canonical, msg.original, false, store); e != nil {
 							return e
 						}
 					}
@@ -462,6 +472,9 @@ func (l *Live) ingestEvent(ctx context.Context, v *events.Message, incoming bool
 	return l.ingestInto(ctx, v, incoming, l.Messages)
 }
 func (l *Live) ingestInto(ctx context.Context, v *events.Message, incoming bool, store *Store) error {
+	return l.ingestWithOriginal(ctx, v, v, incoming, store)
+}
+func (l *Live) ingestWithOriginal(ctx context.Context, v, original *events.Message, incoming bool, store *Store) error {
 	if v.Message == nil {
 		return nil
 	}
@@ -508,7 +521,21 @@ func (l *Live) ingestInto(ctx context.Context, v *events.Message, incoming bool,
 			return store.Ephemeral(chat.String(), p.GetEphemeralExpiration(), ts)
 		}
 	}
+	handled, err := l.ingestPoll(ctx, store, original, chat.String(), sender.String())
+	if err != nil || handled {
+		return err
+	}
+	handled, err = l.ingestEventContent(ctx, store, original, chat.String(), sender.String())
+	if err != nil || handled {
+		return err
+	}
 	content := extractTextContent(msg)
+	if p := msg.GetEventMessage(); p != nil {
+		content = p.GetName()
+	}
+	if p := decodePoll(msg); p != nil {
+		content = p.GetName()
+	}
 	mt, filename, url, key, sha, enc, size := extractMediaInfo(msg, at, v.Info.ID)
 	quote, _, _ := extractQuotedMessageInfo(msg)
 	if ci := contextInfo(msg); ci != nil {
@@ -638,7 +665,7 @@ func (l *Live) refreshDirectory(ctx context.Context, groups []*types.GroupInfo) 
 				if l.Client.Store.ID != nil && j == l.Client.Store.ID.ToNonAD() {
 					admin = isAdmin
 				}
-				ms = append(ms, model.Membership{Group: g.JID.String(), Person: model.PersonID(j.String()), Admin: isAdmin})
+				ms = append(ms, model.Membership{Group: g.JID.String(), Person: model.PersonID(j.String()), Admin: isAdmin, SuperAdmin: p.IsSuperAdmin})
 			}
 			parent := ""
 			if !g.LinkedParentJID.IsEmpty() {
@@ -738,6 +765,18 @@ func (l *Live) Send(ctx context.Context, a model.Approval) (string, error) {
 			return "", e
 		}
 	}
+	if a.Kind == "event" {
+		msg, e = eventMessage(a.Action)
+		if e != nil {
+			return "", e
+		}
+	} else if a.Kind == "event_update" || a.Kind == "event_cancel" {
+		return "", model.Unsupported("event_edit_unsupported", "This client cannot encrypt event edits.")
+	}
+	if a.Kind == "poll" {
+		p := pollFromAction(a.Action)
+		msg = l.Client.BuildPollCreation(p.Question, p.Options, p.Selectable)
+	}
 	var expiration uint32
 	var setAt int64
 	e = l.Messages.DB.QueryRow("SELECT ephemeral_expiration,ephemeral_setting_timestamp FROM chats WHERE jid=?", a.ChatJID).Scan(&expiration, &setAt)
@@ -796,6 +835,19 @@ func (l *Live) Send(ctx context.Context, a model.Approval) (string, error) {
 	if a.Kind == "reaction" {
 		m.MediaType = "reaction"
 		m.Filename = a.ReplyTo
+	}
+	if a.Kind == "poll" {
+		m.MediaType = "poll"
+		if e = l.Messages.saveNative(a.ChatJID, resp.ID, "poll", pollFromAction(a.Action), true); e != nil {
+			return resp.ID, e
+		}
+	}
+	if a.Kind == "event" {
+		m.MediaType = "event"
+		event, _ := EventFromAction(a.Action)
+		if e = l.Messages.saveNative(a.ChatJID, resp.ID, "event", event, true); e != nil {
+			return resp.ID, e
+		}
 	}
 	if e = l.Messages.PutMessage(m); e != nil {
 		return resp.ID, nil

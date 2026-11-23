@@ -133,7 +133,7 @@ func TestHomeV2MCPVariationsAndAskMetadata(t *testing.T) {
 		})
 	}
 	// Background draft variations survive parking.
-	d, e := r.h.DraftMessageVariations(hub.WithBackground(context.Background(), true), r.a, chatA, "First", "as_agent", false, []string{"First", "Second"})
+	d, e := r.h.DraftMessageVariations(hub.WithBackground(context.Background(), true), r.a, chatA, "Parked first", "as_agent", false, []string{"Parked first", "Second"})
 	must(t, e)
 	xs, e := r.h.Suggestions()
 	must(t, e)

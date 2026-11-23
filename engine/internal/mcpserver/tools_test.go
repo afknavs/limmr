@@ -14,7 +14,7 @@ func TestPublishedSchemasMatchCatalog(t *testing.T) {
 		t.Fatal(e)
 	}
 	doc := string(b)
-	if len(Catalog()) != 20 {
+	if len(Catalog()) != 21 {
 		t.Fatal("tool catalog size changed")
 	}
 	for _, tool := range Catalog() {
@@ -74,7 +74,7 @@ func TestCatalogBudgetAndAnnotations(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(catalog) > 20 || len(b) >= 21000 {
+	if len(catalog) > 21 || len(b) >= 23000 {
 		t.Fatalf("catalog exceeds budget: %d tools, %d bytes", len(catalog), len(b))
 	}
 	legacy, _ := json.Marshal(map[string]any{"tools": LegacyCatalog()})

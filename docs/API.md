@@ -636,7 +636,7 @@ Then `{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}` and:
 ```
 
 Successful tool results contain JSON text in `content[0].text` and the same value
-at `structuredContent.data`. `tools/list` advertises the same 20 tools to every authenticated AI, even when a capability is off. Admin-only This Mac tools stay private; handoff restrictions are enforced on every call. Calls recheck current permissions and return an actionable tool error naming the switch in Integrations; a denied send creates no draft. The transport is stateless with JSON responses, so there are no persistent sessions to receive tools/list_changed notifications. Permission edits do not change this catalog. All list/search/context/people/graph/activity
+at `structuredContent.data`. `tools/list` advertises the same 21 tools to every authenticated AI, even when a capability is off. Admin-only This Mac tools stay private; handoff restrictions are enforced on every call. Calls recheck current permissions and return an actionable tool error naming the switch in Integrations; a denied send creates no draft. The transport is stateless with JSON responses, so there are no persistent sessions to receive tools/list_changed notifications. Permission edits do not change this catalog. All list/search/context/people/graph/activity
 results filter access before returning counts/limits. `whoami` returns
 `{"agent":agent,"permissions":permissions}`.
 Send tools return the draft shape documented in Circles. Free sends may deliver
@@ -652,7 +652,7 @@ tools still use `{}`. Tool outputs correspond to the objects documented above;
 
 ## Compact MCP catalog (T1)
 
-`tools/list` is stable at 20 tools, including for agents whose capabilities are off.
+`tools/list` is stable at 21 tools, including for agents whose capabilities are off.
 The selected action always rechecks the current grant, chat visibility and the full
 legacy argument validation before doing work. Mixed read/write tools (`brief`,
 `circles`, `watch`, `more`) are annotated as writes; read actions still work when
@@ -900,14 +900,67 @@ Scan first: compact current chats, counts, top named senders, last 80 characters
 }
 ```
 
-### `get`
+### `group`
 
-Read one entity. kind=person|circle|group uses id; owner_profile needs no id; summaries uses id=chat JID and optional limit.
+Read group info. Create/add/remove/invite need Mac approval. List members individually.
 
 ```json
 {
   "additionalProperties": false,
   "properties": {
+    "action": {
+      "enum": [
+        "info",
+        "create",
+        "add",
+        "remove",
+        "invite"
+      ],
+      "type": "string"
+    },
+    "allow_repeat": {
+      "type": "boolean"
+    },
+    "group": {
+      "type": "string"
+    },
+    "key": {
+      "type": "string"
+    },
+    "member": {
+      "type": "string"
+    },
+    "members": {
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "name": {
+      "type": "string"
+    },
+    "owner_instruction": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "action"
+  ],
+  "type": "object"
+}
+```
+
+### `get`
+
+Read a message by id and optional chat. Or use kind=person|circle|group|summaries with id, or owner_profile.
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {
+    "chat": {
+      "type": "string"
+    },
     "id": {
       "type": "string"
     },
@@ -925,9 +978,7 @@ Read one entity. kind=person|circle|group uses id; owner_profile needs no id; su
       "type": "integer"
     }
   },
-  "required": [
-    "kind"
-  ],
+  "required": [],
   "type": "object"
 }
 ```
@@ -1448,18 +1499,22 @@ action=list; propose: name,kind,chats,people,why,goal?; add/update: circle_id,ch
 
 ### `send`
 
-Send text or one file source; react={emoji,message_id} sends a reaction. Own AIs: quote owner_instruction to send; otherwise confirm returns final_text for consent. queue_for_approval only for requested review. draft_only=true never sends; draft_id sends an existing draft. File sources: attachment_id|content_text|content_base64|url|file; filename optional. as_document forces document (needs: sending).
-While updating, sends return a retryable tool error; reads remain available. Check send status before
-retrying an uncertain delivery. See the update contract below.
+Send text, file, react, poll or event to recipient. event_update/cancel need Mac review. First contact needs review or signed owner_authorization. For existing chats quote owner_instruction or confirm final_text. queue_for_approval requests review. draft_only saves, draft_id confirms, cancel withdraws. One file source: attachment_id|content_text|content_base64|url|file|path (local only). Documents 100 MiB, media 16 MiB, decoded base64 8 MiB. filename/as_document optional (needs: sending). During updates, retry the tool error after a minute.
 
 ```json
 {
   "additionalProperties": false,
   "properties": {
+    "allow_repeat": {
+      "type": "boolean"
+    },
     "as_document": {
       "type": "boolean"
     },
     "attachment_id": {
+      "type": "string"
+    },
+    "cancel": {
       "type": "string"
     },
     "content_base64": {
@@ -1473,6 +1528,72 @@ retrying an uncertain delivery. See the update contract below.
     },
     "draft_only": {
       "type": "boolean"
+    },
+    "event": {
+      "additionalProperties": false,
+      "properties": {
+        "description": {
+          "type": "string"
+        },
+        "end": {
+          "type": "string"
+        },
+        "link": {
+          "type": "string"
+        },
+        "location": {
+          "type": "string"
+        },
+        "start": {
+          "type": "string"
+        },
+        "timezone": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "event_cancel": {
+      "additionalProperties": false,
+      "properties": {
+        "message_id": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "event_update": {
+      "additionalProperties": false,
+      "properties": {
+        "description": {
+          "type": "string"
+        },
+        "end": {
+          "type": "string"
+        },
+        "link": {
+          "type": "string"
+        },
+        "location": {
+          "type": "string"
+        },
+        "message_id": {
+          "type": "string"
+        },
+        "start": {
+          "type": "string"
+        },
+        "timezone": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        }
+      },
+      "type": "object"
     },
     "file": {
       "anyOf": [
@@ -1509,11 +1630,39 @@ retrying an uncertain delivery. See the update contract below.
       "maxLength": 128,
       "type": "string"
     },
+    "owner_authorization": {
+      "type": "string"
+    },
     "owner_instruction": {
       "description": "Quote the owner's words authorizing this send. Only own-preset AIs may send directly with this.",
       "maxLength": 500,
       "minLength": 1,
       "type": "string"
+    },
+    "path": {
+      "type": "string"
+    },
+    "poll": {
+      "additionalProperties": false,
+      "properties": {
+        "multiple": {
+          "type": "boolean"
+        },
+        "options": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "question": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "question",
+        "options"
+      ],
+      "type": "object"
     },
     "queue_for_approval": {
       "description": "True only when the owner asked to review in Limmr first.",
@@ -1548,9 +1697,6 @@ retrying an uncertain delivery. See the update contract below.
       "type": "string"
     },
     "url": {
-      "type": "string"
-    },
-    "path": {
       "type": "string"
     }
   },
@@ -2641,8 +2787,14 @@ Send exact text. Own AIs: owner_instruction sends immediately; otherwise confirm
 {
   "additionalProperties": false,
   "properties": {
+    "allow_repeat": {
+      "type": "boolean"
+    },
     "key": {
       "maxLength": 128,
+      "type": "string"
+    },
+    "owner_authorization": {
       "type": "string"
     },
     "owner_instruction": {
@@ -2665,6 +2817,9 @@ Send exact text. Own AIs: owner_instruction sends immediately; otherwise confirm
       "deprecated": true,
       "description": "Deprecated; accepted and ignored.",
       "type": "boolean"
+    },
+    "task_id": {
+      "type": "string"
     },
     "text": {
       "type": "string"
@@ -2691,6 +2846,9 @@ Send images, video and audio as media; as_document forces a file. Audio with tex
 {
   "additionalProperties": false,
   "properties": {
+    "allow_repeat": {
+      "type": "boolean"
+    },
     "as_document": {
       "type": "boolean"
     },
@@ -2738,10 +2896,16 @@ Send images, video and audio as media; as_document forces a file. Audio with tex
       "maxLength": 128,
       "type": "string"
     },
+    "owner_authorization": {
+      "type": "string"
+    },
     "owner_instruction": {
       "description": "Quote the owner's words authorizing this send. Only own-preset AIs may send directly with this.",
       "maxLength": 500,
       "minLength": 1,
+      "type": "string"
+    },
+    "path": {
       "type": "string"
     },
     "queue_for_approval": {
@@ -2758,6 +2922,9 @@ Send images, video and audio as media; as_document forces a file. Audio with tex
       "deprecated": true,
       "description": "Deprecated; accepted and ignored.",
       "type": "boolean"
+    },
+    "task_id": {
+      "type": "string"
     },
     "text": {
       "type": "string"
@@ -2786,11 +2953,17 @@ Send an emoji under circle rules. Own AIs: quote the owner in owner_instruction 
 {
   "additionalProperties": false,
   "properties": {
+    "allow_repeat": {
+      "type": "boolean"
+    },
     "key": {
       "maxLength": 128,
       "type": "string"
     },
     "message_id": {
+      "type": "string"
+    },
+    "owner_authorization": {
       "type": "string"
     },
     "owner_instruction": {
@@ -2810,6 +2983,9 @@ Send an emoji under circle rules. Own AIs: quote the owner in owner_instruction 
       "deprecated": true,
       "description": "Deprecated; accepted and ignored.",
       "type": "boolean"
+    },
+    "task_id": {
+      "type": "string"
     },
     "text": {
       "type": "string"
@@ -3299,7 +3475,13 @@ Draft exact text. Own AIs: owner_instruction sends now, even in background. Othe
 {
   "additionalProperties": false,
   "properties": {
+    "allow_repeat": {
+      "type": "boolean"
+    },
     "chat": {
+      "type": "string"
+    },
+    "owner_authorization": {
       "type": "string"
     },
     "owner_instruction": {
@@ -3319,6 +3501,9 @@ Draft exact text. Own AIs: owner_instruction sends now, even in background. Othe
       "deprecated": true,
       "description": "Deprecated; accepted and ignored.",
       "type": "boolean"
+    },
+    "task_id": {
+      "type": "string"
     },
     "text": {
       "type": "string"
@@ -3354,7 +3539,13 @@ Send your draft after consent in this conversation; quote it in owner_instructio
 {
   "additionalProperties": false,
   "properties": {
+    "allow_repeat": {
+      "type": "boolean"
+    },
     "draft_id": {
+      "type": "string"
+    },
+    "owner_authorization": {
       "type": "string"
     },
     "owner_instruction": {
@@ -3371,6 +3562,9 @@ Send your draft after consent in this conversation; quote it in owner_instructio
       "deprecated": true,
       "description": "Deprecated; accepted and ignored.",
       "type": "boolean"
+    },
+    "task_id": {
+      "type": "string"
     },
     "voice": {
       "deprecated": true,
@@ -5462,3 +5656,21 @@ only the control approval route consumes it. Status and passive receipts retain 
 Omitting the new field preserves the stored value for older clients. Zero disables new contacts.
 The budget is a rolling 24-hour engine-wide attempt ledger, including uncertain/failed attempts.
 Paired engines/sending recovery reject first contact without queuing; existing sends are unchanged.
+
+## Native actions and outbox
+
+All routes below require the Mac control credential. Synthetic response bodies used by the Mac decoder are in [the handler fixtures](../engine/internal/api/testdata/wa_native/).
+
+| Request | Response |
+| --- | --- |
+| `GET /v1/outbox?lifecycle=pending_approval,failed&limit=50` | `items` with ID, kind, lifecycle, agent and chat identifiers and names, summary and timestamps. Optional fields include failure, approval ID, first-contact information, authorization, action and member results. |
+| `GET /v1/outbox/counts` | `pending_approval`, `failed_24h`, `expired_24h` |
+| `POST /v1/outbox/{id}/cancel` | Updated outbox item. Repeating a cancellation returns the same item. |
+| `GET /v1/groups/{id}/members` | `group` with name, ID, owner role, member count, masked member details, source and fetch time. |
+| `GET /v1/first-contact/optins` | `optins` with agent, linked account, key ID, public key, label and registration/revocation times, plus top-level `account_jid`: the WhatsApp account linked now (empty when none). An opt-in is active only when its `account_jid` matches. |
+| `POST /v1/first-contact/optins` | Accepts `agent_id`, `key_id`, standard-base64 raw Ed25519 `public_key` and optional `label`. Returns the registered opt-in. An unlinked account returns 409. |
+| `POST /v1/first-contact/optins/{id}/revoke` | Revoked opt-in. Subsequent verification and delivery recheck revocation. |
+
+Existing approval list, detail, approve and deny routes return the additive lifecycle and action details. A closed approval returns HTTP 409 with its lifecycle. Each pending item has an approval locator containing the ID, deep link, expiry and where to find it. The `failed` lifecycle carries a failure code and message.
+
+Native action arguments, member results, poll and event reads, and signed-proof format are specified in the [WhatsApp-native contract](lanes/wa-native-contract.md).

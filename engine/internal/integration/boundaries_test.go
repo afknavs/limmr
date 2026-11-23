@@ -365,7 +365,7 @@ func TestEverySuccessfulToolWritesExactlyOneActivityRow(t *testing.T) {
 		}
 		seen[name] = true
 	}
-	if len(r.fake.Sent) != 0 || r.h.PendingCount() != 0 {
+	if len(r.fake.Sent) != 0 || r.h.PendingCount() != 3 {
 		t.Fatal("legacy send tools bypassed drafts")
 	}
 }

@@ -63,6 +63,7 @@ struct GroupPage: View {
   @Bindable var store: AppStore
   let jid: String
   @State private var detail: GroupDetail?
+  @State private var nativeMembers: GroupMembersResponse?
   @State private var error: String?
   var body: some View {
     ScrollView {
@@ -96,19 +97,8 @@ struct GroupPage: View {
               }
             }
           }
-          VStack(alignment: .leading, spacing: 12) {
-            BlockHeading(title: "Members")
-            ForEach(detail.members, id: \.person.id) { member in
-              Button { store.circlePath.append(.person(member.person.id)) } label: {
-                HStack(spacing: 12) {
-                  PersonAvatar(store: store, id: member.person.id, name: member.person.name)
-                  Text(member.person.name).font(.callout)
-                  Spacer()
-                  if member.admin { Text("Admin").font(AppType.caption).foregroundStyle(AccessibleSecondary()) }
-                }.contentShape(Rectangle())
-              }.peopleQuietButton()
-            }
-          }
+          if let nativeMembers { WhatsAppGroupMembersView(store: store, data: nativeMembers) }
+          else { legacyMembers(detail.members) }
           VStack(alignment: .leading, spacing: 12) {
             BlockHeading(title: "Tasks here")
             ForEach(detail.group.taskIds ?? [], id: \.self) { id in
@@ -143,9 +133,33 @@ struct GroupPage: View {
         Task { await store.waitForSettingsSave(); await load() }
       }
   }
+  private func legacyMembers(_ members: [GroupMember]) -> some View {
+    VStack(alignment: .leading, spacing: 12) {
+      BlockHeading(title: "Members")
+      ForEach(members, id: \.person.id) { member in
+        Button { store.circlePath.append(.person(member.person.id)) } label: {
+          HStack(spacing: 12) {
+            PersonAvatar(store: store, id: member.person.id, name: member.person.name)
+            Text(member.person.name).font(.callout)
+            Spacer()
+            if member.admin { Text("Admin").font(AppType.caption).foregroundStyle(AccessibleSecondary()) }
+          }.contentShape(Rectangle())
+        }.peopleQuietButton()
+      }
+    }
+  }
   private func load() async {
-    do { let value: GroupDetail = try await store.backend.get("/v1/groups/\(jid)"); try Task.checkCancellation(); detail = value; error = nil }
-    catch { if !Task.isCancelled { self.error = "This group could not be loaded." } }
+    async let members = try? store.backend.groupMembers(id: jid)
+    do {
+      let value: GroupDetail = try await store.backend.get("/v1/groups/\(jid)")
+      try Task.checkCancellation()
+      detail = value
+      error = nil
+    } catch {
+      if !Task.isCancelled { self.error = "This group could not be loaded." }
+    }
+    let result = await members
+    if !Task.isCancelled { nativeMembers = result }
   }
   private func update(_ agent: String, read: Bool? = nil, send: String? = nil) async {
     struct Edit: Encodable { var agentId: String; var read: Bool?; var send: String? }
@@ -176,7 +190,7 @@ struct GroupMessageRow: View {
         Spacer()
         Text(store.relativeTime(message.timestamp)).font(.caption).foregroundStyle(AccessibleSecondary())
       }
-      Text(message.displayText).font(.callout).textSelection(.enabled)
+      WhatsAppMessageContent(message: message)
     }
   }
 }

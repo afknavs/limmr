@@ -97,6 +97,11 @@ struct ActivityView: View {
             .accessibilityHint("Use arrow keys to choose work, then Return to open it")
         }
         HStack(spacing: 8) {
+          Button(store.pendingApprovalCount == 0 ? "Approvals" : "Approvals · \(store.pendingApprovalCount)") { store.openApprovals() }
+            .buttonStyle(PaperButtonStyle())
+          Button("Outbox") { store.openActivityRoute(.outbox) }.buttonStyle(PaperButtonStyle())
+        }
+        HStack(spacing: 8) {
           PaperSegments(values: ["By purpose", "Detailed log"], selection: Binding(
             get: { byLog ? "Detailed log" : "By purpose" },
             set: { detailedLog = $0 == "Detailed log"; if !detailedLog { store.activityDay = nil } }))
@@ -413,9 +418,13 @@ struct ActivityView: View {
         HStack(spacing: 12) {
           Image(systemName: row.kind == "sent" ? "paperplane" : sending ? "square.and.pencil" : "text.quote")
             .font(.system(size: 13)).foregroundStyle(LimmrTheme.ink3).frame(width: 20)
-          Text(store.agentName(row.agentId)).font(LimmrTheme.font(14, .semibold)).lineLimit(1).fixedSize()
-          Text(row.verb + (row.chatJids.isEmpty ? "" : " · " + row.chatJids.map(store.chatName).joined(separator: ", ")))
-            .font(LimmrTheme.font(14)).foregroundStyle(LimmrTheme.ink2).lineLimit(1)
+          if let line = store.authorizedFirstContactLine(row) {
+            Text(line).font(LimmrTheme.font(14)).fixedSize(horizontal: false, vertical: true)
+          } else {
+            Text(store.agentName(row.agentId)).font(LimmrTheme.font(14, .semibold)).lineLimit(1).fixedSize()
+            Text(row.verb + (row.chatJids.isEmpty ? "" : " · " + row.chatJids.map(store.chatName).joined(separator: ", ")))
+              .font(LimmrTheme.font(14)).foregroundStyle(LimmrTheme.ink2).lineLimit(1)
+          }
           Spacer(minLength: 8)
           Text(store.time(row.at)).font(LimmrTheme.font(12)).foregroundStyle(LimmrTheme.ink3).lineLimit(1).fixedSize()
           Image(systemName: open ? "chevron.down" : "chevron.right").font(.system(size: 10, weight: .semibold)).foregroundStyle(LimmrTheme.ink3)
@@ -450,7 +459,7 @@ struct ActivityRow: View {
       .font(.system(size: 13)).foregroundStyle(LimmrTheme.ink3).frame(width: 20, height: 20)
       VStack(alignment: .leading, spacing: 6) {
         Text(headline).font(LimmrTheme.font(14, .semibold)).fixedSize(horizontal: false, vertical: true)
-        if let line = row.firstContactLine {
+        if store.authorizedFirstContactLine(row) == nil, let line = row.firstContactLine {
           Text(line).font(LimmrTheme.font(14, .medium)).fixedSize(horizontal: false, vertical: true)
         }
         if sending {
@@ -485,6 +494,7 @@ struct ActivityRow: View {
       .contentShape(Rectangle())
   }
   private var headline: String {
+    if let line = store.authorizedFirstContactLine(row) { return line }
     if row.tool == "circle_structure_placed", let note = row.note { return note }
     let agent = store.agentName(row.agentId)
     let chats = row.chatJids.map(store.chatName).joined(separator: ", ")
@@ -515,7 +525,7 @@ struct ActivityDetail: View {
                 .limmrButton()
               ActionFeedback(store: store, action: "activity-brief")
             }
-            if let line = row.firstContactLine { Text(line).font(.callout.weight(.medium)) }
+            if let line = store.authorizedFirstContactLine(row) ?? row.firstContactLine { Text(line).font(.callout.weight(.medium)) }
             Divider()
             if let query = row.query { Text("Search: “\(query)”") }
             if let note = row.note { Text(note).textSelection(.enabled) }
@@ -523,7 +533,7 @@ struct ActivityDetail: View {
             ForEach(store.activityMessages) { message in
               VStack(alignment: .leading, spacing: 8) {
                 Text(store.senderName(message.sender)).font(AppType.rowTitle)
-                Text(message.displayText).textSelection(.enabled)
+                WhatsAppMessageContent(message: message)
                 Text(store.time(message.timestamp)).font(AppType.caption).foregroundStyle(AccessibleSecondary())
               }
               Divider()

@@ -2,6 +2,7 @@ package mcpserver
 
 import (
 	"context"
+	"errors"
 	"net/http"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -46,6 +47,10 @@ func (s *Service) Handler(remote bool) http.Handler {
 			}
 			out, e := s.Call(hub.WithBackground(ctx, r.Header.Get("X-Limmr-Background") == "1" || hub.Background(r.Context(), a)), a.ID, req.Params.Name, args)
 			if e != nil {
+				var native *model.NativeError
+				if errors.As(e, &native) {
+					return &mcp.CallToolResult{IsError: true, StructuredContent: map[string]any{"data": native}, Content: []mcp.Content{&mcp.TextContent{Text: dbutil.JSON(native)}}}, nil
+				}
 				return &mcp.CallToolResult{IsError: true, Content: []mcp.Content{&mcp.TextContent{Text: e.Error()}}}, nil
 			}
 			result := &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: dbutil.JSON(out)}}}
@@ -76,4 +81,4 @@ func (s *Service) Handler(remote bool) http.Handler {
 }
 
 // Keep compact client instructions independent of per-tool descriptions.
-const Instructions = "Call whoami; get_updates. me=owner; memory first; confirm profile. Read relevant chats. Circles last; finite work=tasks; warned circle needs task_override_reason. Never create a task the owner did not ask for. Without his quote, create suggests; keep with owner_request after yes. Membership/undo/merge/convert_circle need owner_request. Task: goal; deadlines=end_at; done=met, dropped=failed. Follow-ups: follows=old id; owner-only reopen. Duplicates: update or different_because. Titles <=5 owner words. subject needs evidence; unsure=unset; corrections stick. Cover: own file/default; set_cover replaces. Needs you ends on answer/end/7 days. Find/clarify/brief/read/answer/update with evidence; skip empty. Never invent/delete. Respect access/circles. Send: quote owner_instruction; else show final_text, get consent. queue_for_approval only on request. Watches/handoffs only on request. notify_me stable key."
+const Instructions = "Call whoami; get_updates. me=owner; memory first; confirm profile. Read relevant chats. Circles last; finite work=tasks; warned circle needs task_override_reason. Only create requested tasks. Without his quote, create suggests; keep with owner_request after yes. Membership/undo/merge/convert_circle need owner_request. Task: goal; deadlines=end_at; done=met, dropped=failed. Follow-ups: follows=old id; owner-only reopen. Duplicates: update or different_because. Titles <=5 owner words. subject needs evidence; unsure=unset; corrections stick. Cover: own file/default; set_cover replaces. Needs you ends on answer/end/7 days. Find/clarify/brief/read/answer/update with evidence; skip empty. Never invent/delete. Respect access/circles. Send: owner_instruction or confirm final_text. New chat: host proof or Mac. Groups/edits: Mac. queue_for_approval only on request. Watches/handoffs only on request. notify_me stable key."

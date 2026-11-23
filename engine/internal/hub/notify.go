@@ -178,8 +178,19 @@ func (s *Service) SendStatus(a model.Agent, message, approval, key string) (mode
 			}
 		}
 	}
-	if e != nil || d.AgentID != a.ID || d.FirstContact && !s.canSeeContactDraft(a, d) || !d.FirstContact && (!s.CanChat(&a, d.ChatJID) || a.RunChat != "" && a.RunChat != d.ChatJID) {
+	if e != nil || d.AgentID != a.ID || !s.visibleSend(a, d) {
 		return model.Draft{}, model.ErrNotFound
+	}
+	if d.State != "expired" && Lifecycle(d, s.Now()) == "expired" {
+		s.shared().mu.Lock()
+		defer s.shared().mu.Unlock()
+		d, e = s.loadItem(d.ID)
+		if e != nil {
+			return model.Draft{}, e
+		}
+		if err := s.expireItem(&d); err != nil {
+			return model.Draft{}, err
+		}
 	}
 	if d.Status == "" {
 		d.Status = "queued"
@@ -187,7 +198,7 @@ func (s *Service) SendStatus(a model.Agent, message, approval, key string) (mode
 			d.Status = d.State
 		}
 	}
-	if d.State == "denied" || d.State == "expired" || d.Status == "queued" && d.State != "sending" && !s.Now().Before(d.ExpiresAt) {
+	if d.State == "denied" || d.State == "expired" || d.State == "canceled" || d.State == "draft" && !s.Now().Before(d.ExpiresAt) {
 		d.Status = "failed"
 	}
 	if d.State == "uncertain" {
@@ -196,9 +207,9 @@ func (s *Service) SendStatus(a model.Agent, message, approval, key string) (mode
 	if d.State == "queued_peer" {
 		d.NextStep = "Check sending status in Limmr. Sync paired devices, or complete owner recovery if sending is paused."
 	}
-	return d, nil
+	return s.present(d), nil
 }
 
 func approvalDraft(a model.Approval) model.Draft {
-	return model.Draft{FirstContactInfo: a.FirstContactInfo, Upload: a.Upload, AsDocument: a.AsDocument, ID: a.ID, AgentID: a.AgentID, ChatJID: a.ChatJID, FinalText: a.Text, Status: a.Status, MessageID: a.MessageID, ApprovalID: a.ID, State: a.State, SentAt: a.SentAt, DeliveredAt: a.DeliveredAt, ReadAt: a.ReadAt, DeliveredCount: a.DeliveredCount, ReadCount: a.ReadCount, CreatedAt: a.CreatedAt, ExpiresAt: a.ExpiresAt, Attachment: a.Attachment, ReplyTo: a.ReplyTo, Kind: a.Kind}
+	return model.Draft{SendInfo: a.SendInfo, FirstContactInfo: a.FirstContactInfo, Upload: a.Upload, AsDocument: a.AsDocument, ID: a.ID, AgentID: a.AgentID, ChatJID: a.ChatJID, FinalText: a.Text, Status: a.Status, MessageID: a.MessageID, ApprovalID: a.ID, State: a.State, SentAt: a.SentAt, DeliveredAt: a.DeliveredAt, ReadAt: a.ReadAt, DeliveredCount: a.DeliveredCount, ReadCount: a.ReadCount, CreatedAt: a.CreatedAt, ExpiresAt: a.ExpiresAt, Attachment: a.Attachment, ReplyTo: a.ReplyTo, Kind: a.Kind}
 }

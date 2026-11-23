@@ -112,7 +112,22 @@ public struct Approval: Codable, Identifiable, Sendable, Equatable {
   public var replyTo: String? = nil
   public var messageId: String? = nil
   public var reason: String? = nil
-  public var isPending: Bool { state == "pending" }
+  public var lifecycle: SendLifecycle? = nil
+  public var action: WhatsAppAction? = nil
+  public var failure: SendFailure? = nil
+  public var approval: ApprovalLocator? = nil
+  public var outboxId: String? = nil
+  public var draftId: String? = nil
+  public var verifiedMembers: [WhatsAppMember]? = nil
+  public var memberResults: [WhatsAppMember]? = nil
+  public var ownerAuthorization: OwnerAuthorization? = nil
+  public var chatName: String? = nil
+  public var sendLifecycle: SendLifecycle {
+    if let lifecycle, lifecycle != .unknown { return lifecycle }
+    return SendLifecycle(legacyState: state)
+  }
+  public var isPending: Bool { sendLifecycle == .pendingApproval }
+  public func isPending(at now: Date) -> Bool { sendLifecycle.at(now, expiresAt: expiresAt) == .pendingApproval }
   public mutating func transition(to state: String, text: String? = nil) throws {
     let valid =
       isPending && ["sent", "failed", "denied", "expired", "approved", "edited"].contains(state)
@@ -123,6 +138,7 @@ public struct Approval: Codable, Identifiable, Sendable, Equatable {
       self.text = text
     }
     self.state = state
+    if lifecycle != nil { lifecycle = SendLifecycle(legacyState: state) }
   }
 }
 public struct Attachment: Codable, Sendable, Equatable {
@@ -150,8 +166,12 @@ public struct Message: Codable, Identifiable, Sendable, Equatable {
   public var filename: String? = nil
   public var quotedMessageId: String? = nil
   public var deletedAt: String? = nil
+  public var poll: PollRead? = nil
+  public var event: EventRead? = nil
   /// Preserve the wire text for processing; use this label when showing a message.
   public var displayText: String {
+    if let poll { return poll.question }
+    if let event { return event.title }
     if !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return text }
     switch mediaType {
     case "sticker": return "Sticker"
@@ -166,18 +186,26 @@ public struct Message: Codable, Identifiable, Sendable, Equatable {
   enum CodingKeys: String, CodingKey {
     case id, chatJid, sender
     case text = "content"
-    case timestamp, isFromMe, mediaType, filename, quotedMessageId, deletedAt
+    case timestamp, isFromMe, mediaType, filename, quotedMessageId, deletedAt, poll, event
   }
 }
 extension Message {
+  private enum NativeKeys: String, CodingKey { case type, messageId, chat }
   public init(from decoder: Decoder) throws {
     let c = try decoder.container(keyedBy: CodingKeys.self)
-    id = try c.decode(String.self, forKey: .id)
-    chatJid = try c.decode(String.self, forKey: .chatJid)
-    sender = try c.decode(String.self, forKey: .sender)
+    let native = try decoder.container(keyedBy: NativeKeys.self)
+    let type = try native.decodeIfPresent(String.self, forKey: .type)
+    poll = try c.decodeIfPresent(PollRead.self, forKey: .poll)
+    if poll == nil, type == "poll" { poll = try PollRead(from: decoder) }
+    event = try c.decodeIfPresent(EventRead.self, forKey: .event)
+    if event == nil, type == "event" { event = try EventRead(from: decoder) }
+    let isNative = poll != nil || event != nil
+    id = try c.decodeIfPresent(String.self, forKey: .id) ?? native.decode(String.self, forKey: .messageId)
+    chatJid = try c.decodeIfPresent(String.self, forKey: .chatJid) ?? native.decode(String.self, forKey: .chat)
+    sender = isNative ? try c.decodeIfPresent(String.self, forKey: .sender) ?? "" : try c.decode(String.self, forKey: .sender)
     // The engine omits content on captionless media; older responses may send null.
     text = try c.decodeIfPresent(String.self, forKey: .text) ?? ""
-    timestamp = try c.decode(String.self, forKey: .timestamp)
+    timestamp = isNative ? try c.decodeIfPresent(String.self, forKey: .timestamp) ?? "" : try c.decode(String.self, forKey: .timestamp)
     isFromMe = try c.decodeIfPresent(Bool.self, forKey: .isFromMe) ?? false
     mediaType = try c.decodeIfPresent(String.self, forKey: .mediaType)
     filename = try c.decodeIfPresent(String.self, forKey: .filename)
@@ -213,6 +241,10 @@ public struct Activity: Codable, Identifiable, Sendable, Equatable {
   public var circleId: String? = nil
   public var briefVersion: Int? = nil
   public var confirmedVia: String? = nil
+  public var ownerAuthorization: OwnerAuthorization? = nil
+  public var optinId: String? = nil
+  public var kid: String? = nil
+  public var reason: String? = nil
   public var verb: String {
     if (taskId != nil || tool == "task"), let description, !description.isEmpty { return description }
     if tool == "circle_structure_placed" { return note ?? "Limmr placed \(count) people" }
@@ -433,6 +465,7 @@ public struct Status: Codable, Sendable {
   public var linkPhase: String? = nil
   public var linkPhaseAt: String? = nil
   public var engineVersion: String? = nil
+  public var accountJid: String? = nil
   public var linked: Bool
   public var connected: Bool
   public var accountName: String
@@ -562,7 +595,10 @@ public enum BackendError: Error, LocalizedError, Sendable {
 
 // Named response envelopes are part of the v1 contract; paging metadata is retained.
 public struct AgentsResponse: Codable, Sendable { public var agents: [Agent] }
-public struct ApprovalsResponse: Codable, Sendable { public var approvals: [Approval] }
+public struct ApprovalsResponse: Codable, Sendable {
+  public var approvals: [Approval]
+  public var nextCursor: String?
+}
 public struct ChatsResponse: Codable, Sendable {
   public var chats: [Chat]
   public var nextCursor: String? = nil

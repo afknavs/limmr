@@ -112,8 +112,7 @@ struct EffortDetailView: View {
               if let message = item.message {
                 Text(message.isFromMe ? "You" : store.senderName(message.sender)).font(AppType.rowTitle)
                   .lineLimit(1).truncationMode(.tail)
-                Text(message.displayText)
-                  .font(.callout).textSelection(.enabled)
+                WhatsAppMessageContent(message: message)
                 Text(store.chatName(message.chatJid)).font(AppType.caption).foregroundStyle(AccessibleSecondary())
                   .lineLimit(1).truncationMode(.tail)
               } else if let action = item.action {

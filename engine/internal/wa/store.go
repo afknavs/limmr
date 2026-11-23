@@ -42,6 +42,9 @@ func (s *Store) UpgradeTimed(observer startup.Observer) error {
 }
 func (s *Store) upgrade(observer startup.Observer) error {
 	_, e := s.DB.Exec(`CREATE TABLE IF NOT EXISTS engine_meta(key TEXT PRIMARY KEY,value TEXT NOT NULL);
+ CREATE TABLE IF NOT EXISTS native_messages(chat TEXT,id TEXT,kind TEXT,payload TEXT,available INTEGER,PRIMARY KEY(chat,id));
+ CREATE TABLE IF NOT EXISTS native_event_edits(chat TEXT,id TEXT,sender TEXT,payload TEXT,at INTEGER,update_id TEXT,PRIMARY KEY(chat,id,sender));
+ CREATE TABLE IF NOT EXISTS native_responses(chat TEXT,id TEXT,voter TEXT,name TEXT,choices TEXT,at INTEGER,update_id TEXT,PRIMARY KEY(chat,id,voter));
  CREATE TABLE IF NOT EXISTS lid_aliases(lid TEXT PRIMARY KEY,pn TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS chats(jid TEXT PRIMARY KEY,name TEXT,last_message_time TIMESTAMP,ephemeral_expiration INTEGER NOT NULL DEFAULT 0,ephemeral_setting_timestamp INTEGER NOT NULL DEFAULT 0);
  CREATE TABLE IF NOT EXISTS messages(id TEXT,chat_jid TEXT,sender TEXT,content TEXT,timestamp TIMESTAMP,is_from_me BOOLEAN,media_type TEXT,filename TEXT,url TEXT,media_key BLOB,file_sha256 BLOB,file_enc_sha256 BLOB,file_length INTEGER,deleted_at TIMESTAMP,quoted_message_id TEXT,direct_path TEXT,PRIMARY KEY(id,chat_jid),FOREIGN KEY(chat_jid) REFERENCES chats(jid));`)

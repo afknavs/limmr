@@ -1,0 +1,36 @@
+{
+  "author": {
+    "agent_id": "bNBk8MX_AUoK2ntKVUVzyW21urlNhiBE",
+    "agent_name": "Example AI",
+    "type": "agent"
+  },
+  "canceled": false,
+  "chat": "120363000000000001@g.us",
+  "chat_jid": "120363000000000001@g.us",
+  "content": "Meetup",
+  "description": "",
+  "end": null,
+  "id": "3EB0583D72A73A162E6D",
+  "is_from_me": true,
+  "link": "",
+  "location": "",
+  "message_id": "3EB0583D72A73A162E6D",
+  "rsvps": {
+    "going": [
+      {
+        "name": "Leo Park",
+        "person_id": "leo"
+      }
+    ],
+    "maybe": [],
+    "not_going": []
+  },
+  "rsvps_available": true,
+  "sender": "me",
+  "start": "2026-11-28T18:00:00+05:30",
+  "timestamp": "2026-11-19T14:35:36.904954Z",
+  "timezone": "Asia/Kolkata",
+  "timezone_source": "limmr",
+  "title": "Meetup",
+  "type": "event"
+}

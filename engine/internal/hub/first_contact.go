@@ -216,6 +216,9 @@ func (s *Service) sendRecipient(ctx context.Context, requested model.Agent, reci
 			return current, c.JID, rule, empty, e
 		}
 	}
+	if _, bound := HandoffIdentity(ctx); bound {
+		return a, "", "", empty, model.ErrNotFound
+	}
 	if kind != "message" && kind != "file" || reply != "" || a.RunChat != "" || s.HiddenChat(address) {
 		return a, "", "", empty, model.ErrNotFound
 	}
@@ -231,7 +234,7 @@ func (s *Service) sendRecipient(ctx context.Context, requested model.Agent, reci
 		// known person, or accept a person ID or LID without a readable source group.
 		pn := phoneJID(recipient)
 		info = model.FirstContactInfo{FirstContact: true, FirstContactPerson: &model.ContactPerson{Name: "+" + strings.TrimSuffix(pn, "@s.whatsapp.net"), Phone: "+" + strings.TrimSuffix(pn, "@s.whatsapp.net")}}
-		if pn == "" || a.Preset != "own" || !quoteNamesContact(o.OwnerInstruction, info) {
+		if pn == "" || o.OwnerAuthorization == "" && (a.Preset != "own" || !quoteNamesContact(o.OwnerInstruction, info)) {
 			return a, "", "", empty, model.ErrNotFound
 		}
 		address = pn
@@ -243,8 +246,10 @@ func (s *Service) sendRecipient(ctx context.Context, requested model.Agent, reci
 	if err := s.firstContactReady(); err != nil {
 		return a, "", "", empty, err
 	}
-	if err := s.checkFirstContactLimit(); err != nil {
-		return a, "", "", empty, err
+	if o.OwnerAuthorization == "" {
+		if err := s.checkFirstContactLimit(); err != nil {
+			return a, "", "", empty, err
+		}
 	}
 	resolved, err := s.resolveFirstContact(ctx, address)
 	if err != nil {
@@ -345,6 +350,18 @@ func (s *Service) recheckFirstContact(ctx context.Context, d model.Draft) (model
 	if err := s.CheckAccess(a); err != nil {
 		return a, err
 	}
+	if chats, e := s.Messages.Chats(); e != nil {
+		return a, e
+	} else {
+		for _, c := range chats {
+			if c.JID == d.ChatJID {
+				if _, _, e = s.sendAgent(a.ID, d.ChatJID); e != nil {
+					return a, e
+				}
+				break
+			}
+		}
+	}
 	if s.HiddenChat(d.ChatJID) {
 		return a, model.ErrNotFound
 	}
@@ -381,7 +398,7 @@ func (s *Service) recheckFirstContact(ctx context.Context, d model.Draft) (model
 		}
 	} else {
 		// Persisted quotes do not authorize a changed agent preset or hidden alias.
-		if a.Preset != "own" || !quoteNamesContact(d.OwnerInstruction, d.FirstContactInfo) {
+		if d.OwnerAuthorization == nil && (a.Preset != "own" || !quoteNamesContact(d.OwnerInstruction, d.FirstContactInfo)) {
 			return a, model.ErrNotFound
 		}
 		ps, err := List[model.Person](s.Repo, "people")
@@ -427,7 +444,7 @@ func (s *Service) canSeeContactDraft(a model.Agent, d model.Draft) bool {
 		info, err := s.ContactMember(current, d.FirstContactPerson.ID)
 		return err == nil && info.FirstContactGroup.ID == d.FirstContactGroup.ID
 	}
-	if current.Preset != "own" || !quoteNamesContact(d.OwnerInstruction, d.FirstContactInfo) {
+	if d.OwnerAuthorization == nil && (current.Preset != "own" || !quoteNamesContact(d.OwnerInstruction, d.FirstContactInfo)) {
 		return false
 	}
 	ps, err := List[model.Person](s.Repo, "people")

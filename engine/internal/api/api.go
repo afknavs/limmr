@@ -51,6 +51,13 @@ func JSON(w http.ResponseWriter, v any) {
 	_ = json.NewEncoder(w).Encode(v)
 }
 func failure(w http.ResponseWriter, e error) {
+	var native *model.NativeError
+	if errors.As(e, &native) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusConflict)
+		JSON(w, native)
+		return
+	}
 	var duplicate *tasks.CreationConflict
 	if errors.As(e, &duplicate) {
 		w.Header().Set("Content-Type", "application/json")
@@ -122,6 +129,12 @@ func (s *Server) Handler() http.Handler {
 				}
 			}
 			v, e := f(w, r, p)
+			if a, ok := v.(model.Approval); ok && errors.Is(e, model.ErrConflict) && a.Lifecycle != "" {
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(409)
+				JSON(w, map[string]any{"lifecycle": a.Lifecycle, "error": map[string]string{"code": "conflict", "message": "Approval is " + a.Lifecycle}})
+				return
+			}
 			if e != nil {
 				failure(w, e)
 				return
@@ -131,6 +144,7 @@ func (s *Server) Handler() http.Handler {
 			}
 		})
 	}
+	s.outboxRoutes(add)
 	s.syncRoutes(add)
 	s.circleRoutes(add)
 	s.effortRoutes(add)
@@ -348,12 +362,7 @@ func (s *Server) Handler() http.Handler {
 		return map[string]any{"approvals": out[start:end], "next_cursor": next}, nil
 	})
 	add("GET /v1/approvals/{id}", "admin", func(w http.ResponseWriter, r *http.Request, p principal) (any, error) {
-		if e := s.Hub.Expire(); e != nil {
-			return nil, e
-		}
-		var a model.Approval
-		e := s.Hub.Repo.Get("approvals", r.PathValue("id"), &a)
-		return a, e
+		return s.Hub.Approval(r.PathValue("id"))
 	})
 	add("POST /v1/approvals/{id}/approve", "admin", func(w http.ResponseWriter, r *http.Request, p principal) (any, error) {
 		var b struct {

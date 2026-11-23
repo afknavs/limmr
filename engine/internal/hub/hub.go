@@ -13,7 +13,6 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -377,31 +376,52 @@ func (s *Service) Approvals() ([]model.Approval, error) {
 	if e := s.Expire(); e != nil {
 		return nil, e
 	}
-	xs, e := List[model.Approval](s.Repo, "approvals")
-	sort.Slice(xs, func(i, j int) bool { return xs[i].CreatedAt.After(xs[j].CreatedAt) })
-	return xs, e
+	ds, err := s.allItems()
+	if err != nil {
+		return nil, err
+	}
+	xs := []model.Approval{}
+	for _, d := range ds {
+		var ap model.Approval
+		err := s.Repo.Get("approvals", d.ID, &ap)
+		if err == model.ErrNotFound {
+			if d.Lifecycle != "pending_approval" && d.SuggestionID == "" && d.ApprovalID == "" {
+				continue
+			}
+			ap = draftApproval(d)
+		} else if err != nil {
+			return nil, err
+		}
+		ap.SendInfo = d.SendInfo
+		if d.Lifecycle == "pending_approval" {
+			ap.State = "pending"
+		}
+		xs = append(xs, ap)
+	}
+	return xs, nil
+}
+func (s *Service) Approval(id string) (model.Approval, error) {
+	xs, err := s.Approvals()
+	if err != nil {
+		return model.Approval{}, err
+	}
+	for _, a := range xs {
+		if a.ID == id {
+			return a, nil
+		}
+	}
+	return model.Approval{}, model.ErrNotFound
 }
 func (s *Service) Expire() error {
 	s.shared().mu.Lock()
 	defer s.shared().mu.Unlock()
-	xs, e := List[model.Approval](s.Repo, "approvals")
-	if e != nil {
-		return e
+	if err := s.pruneNonces(); err != nil {
+		return err
 	}
-	for _, a := range xs {
-		if a.State == "pending" && !s.Now().Before(a.ExpiresAt) {
-			a.State = "expired"
-			if e = s.Repo.Put("approvals", a.ID, a); e != nil {
-				return e
-			}
-			if e = s.recordUnlocked(model.Activity{FirstContactInfo: a.FirstContactInfo, AgentID: a.AgentID, Tool: "approval", Kind: "expired", ChatJIDs: []string{a.ChatJID}}); e != nil {
-				return e
-			}
-		}
-	}
-	return nil
+	return s.expireLocked()
 }
-func (s *Service) Decide(ctx context.Context, id string, approve bool, text *string, reason string) (model.Approval, error) {
+func (s *Service) Decide(ctx context.Context, id string, approve bool, text *string, reason string) (result model.Approval, retErr error) {
+	defer func() { result.SendInfo = s.present(approvalDraft(result)).SendInfo }()
 	if approve {
 		done, err := s.beginOutbound()
 		if err != nil {
@@ -414,17 +434,20 @@ func (s *Service) Decide(ctx context.Context, id string, approve bool, text *str
 	}
 	s.shared().mu.Lock()
 	defer s.shared().mu.Unlock()
+	if err := s.expireLocked(); err != nil {
+		return model.Approval{}, err
+	}
 	var a model.Approval
-	if e := s.Repo.Get("approvals", id, &a); e != nil {
-		return a, e
+	if err := s.Repo.Get("approvals", id, &a); err == model.ErrNotFound {
+		var d model.Draft
+		if err := s.Repo.Get("drafts", id, &d); err != nil {
+			return a, err
+		}
+		return s.decideDraft(ctx, d, approve, text)
+	} else if err != nil {
+		return a, err
 	}
 	if a.State != "pending" {
-		return a, model.ErrConflict
-	}
-	if !s.Now().Before(a.ExpiresAt) {
-		a.State = "expired"
-		_ = s.Repo.Put("approvals", id, a)
-		_ = s.recordUnlocked(model.Activity{FirstContactInfo: a.FirstContactInfo, AgentID: a.AgentID, Tool: "approval", Kind: "expired", ChatJIDs: []string{a.ChatJID}})
 		return a, model.ErrConflict
 	}
 	if a.FirstContact {
@@ -483,7 +506,8 @@ func (s *Service) Decide(ctx context.Context, id string, approve bool, text *str
 	} else if e != nil {
 		a.State = "failed"
 		a.Status = "failed"
-		a.Reason = "Delivery failed; review before requesting again."
+		a.Failure = deliveryFailure(e)
+		a.Reason = a.Failure.Message
 	} else {
 		a.State = "sent"
 		a.MessageID = messageID
@@ -491,6 +515,8 @@ func (s *Service) Decide(ctx context.Context, id string, approve bool, text *str
 		at := s.Now().UTC()
 		a.SentAt = &at
 	}
+	updated := s.Now().UTC()
+	a.UpdatedAt = &updated
 	if err := s.Repo.Put("approvals", id, a); err != nil {
 		return a, err
 	}

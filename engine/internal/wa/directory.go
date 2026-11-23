@@ -117,7 +117,7 @@ func (l *Live) loadDirectory(ctx context.Context) error {
 		canonical := l.resolve(ctx, raw, alt)
 		l.person(ctx, canonical, "")
 		admin := r.admin || r.super
-		ms = append(ms, model.Membership{Group: r.group, Person: model.PersonID(canonical.String()), Admin: admin})
+		ms = append(ms, model.Membership{Group: r.group, Person: model.PersonID(canonical.String()), Admin: admin, SuperAdmin: r.super})
 		if l.Client.Store.ID != nil && canonical == l.Client.Store.ID.ToNonAD() && admin {
 			for i := range groups {
 				if groups[i].JID == r.group {

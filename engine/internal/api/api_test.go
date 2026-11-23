@@ -80,7 +80,7 @@ func TestEveryControlRouteIsDocumented(t *testing.T) {
 		t.Fatal(e)
 	}
 	source = append(source, updatesSource...)
-	for _, file := range []string{"stats.go", "u4.go", "people_understanding.go", "efforts.go", "tasks.go", "y45.go", "sync.go"} {
+	for _, file := range []string{"outbox.go", "stats.go", "u4.go", "people_understanding.go", "efforts.go", "tasks.go", "y45.go", "sync.go"} {
 		extra, err := os.ReadFile(file)
 		if err != nil {
 			t.Fatal(err)
@@ -88,7 +88,7 @@ func TestEveryControlRouteIsDocumented(t *testing.T) {
 		source = append(source, extra...)
 	}
 	routes := regexp.MustCompile(`add\("([A-Z]+ /v1/[^\"]+)"`).FindAllStringSubmatch(string(source), -1)
-	if len(routes) != 168 {
+	if len(routes) != 175 {
 		t.Fatalf("control route count changed: %d", len(routes))
 	}
 	for _, route := range routes {

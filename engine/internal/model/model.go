@@ -108,6 +108,9 @@ type MessageAuthor struct {
 	AgentName string `json:"agent_name,omitempty"`
 }
 type Message struct {
+	*NativeHeader
+	*PollReading
+	*EventReading
 	Author          MessageAuthor `json:"author"`
 	Truncated       bool          `json:"truncated,omitempty"`
 	FullLength      int           `json:"full_length,omitempty"`
@@ -131,6 +134,7 @@ type Attachment struct {
 	SHA256    string    `json:"sha256"`
 }
 type Approval struct {
+	SendInfo
 	FirstContactInfo
 	Upload         *UploadProgress `json:"upload,omitempty"`
 	AsDocument     bool            `json:"as_document,omitempty"`
@@ -155,6 +159,10 @@ type Approval struct {
 	Reason         string          `json:"reason,omitempty"`
 }
 type Activity struct {
+	OptinID     string `json:"optin_id,omitempty"`
+	KeyID       string `json:"kid,omitempty"`
+	Reason      string `json:"reason,omitempty"`
+	NonceSHA256 string `json:"nonce_sha256,omitempty"`
 	FirstContactInfo
 	TaskID           string    `json:"task_id,omitempty"`
 	CalledAs         string    `json:"called_as,omitempty"`
@@ -268,9 +276,10 @@ type Group struct {
 	IAmAdmin     bool          `json:"i_am_admin"`
 }
 type Membership struct {
-	Group  string `json:"group"`
-	Person string `json:"person"`
-	Admin  bool   `json:"admin"`
+	SuperAdmin bool   `json:"superadmin,omitempty"`
+	Group      string `json:"group"`
+	Person     string `json:"person"`
+	Admin      bool   `json:"admin"`
 }
 type Fact struct {
 	ID                 string    `json:"id"`

@@ -142,6 +142,15 @@ import SwiftUI
   @ObservationIgnored private var retryWork: (() async throws -> Void)?
   var agents: [Agent] = []
   var approvals: [Approval] = []
+  var approvalDetails: [String: Approval] = [:]
+  var approvalClock = Date()
+  var sendCounts: OutboxCounts?
+  var sendCountsAsOf: Date?
+  var pendingOutboxIDs: [String: String] = [:]
+  var outboxItems: [OutboxItem]?
+  var outboxError: String?
+  var sendRevision = 0
+  var authorizationLabels: [String: String] = [:]
   var activity: [Activity] = []
   var allRecentActivity: [Activity] = []
   var activityQuery = ""
@@ -180,8 +189,8 @@ import SwiftUI
   var migrationAvailable = false
   var activityBefore: Int64?
   var loadingMore = false
-  var pending: [Approval] { approvals.filter(\.isPending) }
-  var resolved: [Approval] { approvals.filter { !$0.isPending } }
+  var pending: [Approval] { approvals.filter { $0.isPending(at: approvalNow) } }
+  var resolved: [Approval] { approvals.filter { !$0.isPending(at: approvalNow) } }
   var currentAgent: Agent? { agents.first { $0.id == selectedAgent } }
   var usesFixtureClock: Bool
   var fixtureNow = Timestamp.date(DemoData.now)!
@@ -311,7 +320,9 @@ import SwiftUI
     guard generation == backendGeneration else { return }
     await load("/v1/approvals", title: "Approvals") { (v: ApprovalsResponse) in
       approvals = v.approvals
+      sendRevision += 1
     }
+    async let sendCountRefresh: Void = refreshSendCounts()
     guard generation == backendGeneration else { return }
     await load("/v1/activity?limit=50", title: "Activity") { (v: ActivityPage) in
       allRecentActivity = v.items.sorted(by: Activity.newestFirst)
@@ -422,7 +433,11 @@ import SwiftUI
     }
     // Retained history remains useful while unlinked; unlink is not a data reset.
     if status?.linked == true, Date().timeIntervalSince(lastDigestRefresh) >= 4 * 3600 { await refreshDigests() }
-    notifications.update(approvals)
+    updateApprovalNotifications()
+    await sendCountRefresh
+    if (allRecentActivity + (dashboard?.recentSends ?? [])).contains(where: { $0.optinId != nil || $0.ownerAuthorization?.optinId != nil }) {
+      await refreshAuthorizationLabels()
+    }
     schedulePeopleInference()
     scheduleContactsImport()
     syncEffortNaming()
@@ -710,6 +725,14 @@ import SwiftUI
     activityBefore = nil
     agents = []
     approvals = []
+    approvalDetails = [:]
+    sendCounts = nil
+    sendCountsAsOf = nil
+    pendingOutboxIDs = [:]
+    outboxItems = nil
+    outboxError = nil
+    sendRevision += 1
+    authorizationLabels = [:]
     activity = []
     allRecentActivity = []
     people = []
@@ -748,14 +771,8 @@ import SwiftUI
     showSetup = false
     await refresh()
   }
-  func resolve(_ id: String, approve: Bool, text: String? = nil) async {
-    guard let request = approvals.first(where: { $0.id == id }), request.isPending else { return }
-    await perform(action: "approval-\(id)") { [self] in
-      var body: [String: String] = [:]
-      if let text { body["text"] = text }
-      try await backend.post("/v1/approvals/\(id)/\(approve ? "approve" : "deny")", body)
-      await refresh()
-    }
+  func updateApprovalNotifications() {
+    notifications.update(pending)
   }
   func loadPermissions() async {
     permissionsAgentID = nil
@@ -1024,9 +1041,7 @@ import SwiftUI
     guard let link = DeepLink(url: url) else { return }
     switch link {
     case .approvals(let id):
-      selectPage(.overview)
-      selectedApproval = id
-      showSetup = false
+      openApprovals(id)
     case .agent(let id):
       showSetup = false
       settingsTab = .integrations

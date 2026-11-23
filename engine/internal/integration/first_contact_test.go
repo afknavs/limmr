@@ -76,6 +76,13 @@ func TestFirstContactInstructionSendReceiptAndAccess(t *testing.T) {
 	must(t, r.h.Repo.Put("circles", "free", model.Circle{ID: "free", Confirmed: true, SendRule: "free", Chats: []model.CircleChat{{ChatJID: groupA}}}))
 	d, err := contactSend(t, r, map[string]any{"recipient": "new-member", "text": "Hello, about the sketches.", "owner_instruction": "Please message Nora about the sketches.", "key": "first-nora"})
 	must(t, err)
+	if d.State != "pending" || len(r.fake.Sent) != 0 {
+		t.Fatal("quote bypassed review")
+	}
+	_, err = r.h.Decide(context.Background(), d.ID, true, nil, "")
+	must(t, err)
+	d, err = r.h.SendStatus(r.a, "", d.ID, "")
+	must(t, err)
 	if d.State != "sent" || !d.FirstContact || d.Rule == "free" || len(r.fake.Sent) != 1 || r.fake.Sent[0].ChatJID != newNumber || !r.fake.Sent[0].FirstContact {
 		t.Fatal("first contact did not send exactly once to phone address")
 	}
@@ -255,8 +262,8 @@ func TestFirstContactBareNumberRequiresOwnExactQuotedDigits(t *testing.T) {
 			d, err := contactSend(t, r, args)
 			if mode == "allowed" {
 				must(t, err)
-				if d.State != "sent" || len(r.fake.Sent) != 1 || d.FirstContactGroup != nil {
-					t.Fatal("quoted bare number not sent")
+				if d.State != "pending" || len(r.fake.Sent) != 0 || d.FirstContactGroup != nil {
+					t.Fatal("quoted bare number skipped review")
 				}
 			} else if err != model.ErrNotFound || len(r.fake.Sent) != 0 || len(r.fake.RecipientChecks) != 0 {
 				t.Fatal("unquoted bare number was probed")
@@ -278,7 +285,7 @@ func TestFirstContactResolvesLIDAndChecksRegistration(t *testing.T) {
 			d, err := contactSend(t, r, map[string]any{"recipient": "new-member", "text": "Hello.", "owner_instruction": "Message Nora about sketches."})
 			if mode == "mapped" {
 				must(t, err)
-				if d.State != "sent" || r.fake.Sent[0].ChatJID != newNumber {
+				if d.State != "pending" || d.ChatJID != newNumber || len(r.fake.Sent) != 0 {
 					t.Fatal("LID not resolved to phone")
 				}
 			} else {
@@ -357,8 +364,10 @@ func TestFirstContactLimitIsRollingAndSharedAcrossAIs(t *testing.T) {
 			agent = a2
 		}
 		phone := fmt.Sprintf("+1 555 010 %04d", 920+i)
-		_, err := r.h.DraftSendKey(context.Background(), agent, "message", phone, "Hello.", "", "", "", "", hub.SendOptions{OwnerInstruction: "Message " + phone + " about sketches."})
+		d, err := r.h.DraftSendKey(context.Background(), agent, "message", phone, "Hello.", "", "", "", "", hub.SendOptions{OwnerInstruction: "Message " + phone + " about sketches."})
 		if i < 5 {
+			must(t, err)
+			_, err = r.h.Decide(context.Background(), d.ID, true, nil, "")
 			must(t, err)
 		} else if err == nil || !strings.Contains(err.Error(), "limit reached") {
 			t.Fatal("sixth contact not refused", err)
@@ -369,7 +378,7 @@ func TestFirstContactLimitIsRollingAndSharedAcrossAIs(t *testing.T) {
 	}
 	aps, err := r.h.Approvals()
 	must(t, err)
-	if len(aps) != 0 {
+	if len(aps) != 5 {
 		t.Fatal("limit queued something")
 	}
 	now = epoch.Add(24*time.Hour - time.Nanosecond)
@@ -378,7 +387,9 @@ func TestFirstContactLimitIsRollingAndSharedAcrossAIs(t *testing.T) {
 		t.Fatal("rolling window expired too early")
 	}
 	now = epoch.Add(24 * time.Hour)
-	_, err = r.h.DraftSendKey(context.Background(), r.a, "message", "+1 555 010 0998", "Hello.", "", "", "", "", hub.SendOptions{OwnerInstruction: "Message +1 555 010 0998."})
+	d, err := r.h.DraftSendKey(context.Background(), r.a, "message", "+1 555 010 0998", "Hello.", "", "", "", "", hub.SendOptions{OwnerInstruction: "Message +1 555 010 0998."})
+	must(t, err)
+	_, err = r.h.Decide(context.Background(), d.ID, true, nil, "")
 	must(t, err)
 	if len(r.fake.Sent) != 6 {
 		t.Fatal("window did not expire")
@@ -464,7 +475,7 @@ func TestFirstContactCompatibilitySend(t *testing.T) {
 	r := firstContactRig(t)
 	out, err := r.mc.Call(context.Background(), r.a.ID, "send_message", mcpserver.Args{"recipient": "new-member", "text": "Hello.", "owner_instruction": "Message Nora."})
 	must(t, err)
-	if out.(model.Draft).State != "sent" || len(r.fake.Sent) != 1 {
+	if out.(model.Draft).State != "pending" || len(r.fake.Sent) != 0 {
 		t.Fatal("legacy send bypassed first contact")
 	}
 }
@@ -495,8 +506,8 @@ func TestFirstContactScopedCoordinatorBoundary(t *testing.T) {
 				}
 			} else {
 				must(t, err)
-				if d.State != "sent" || len(r.fake.Sent) != 1 {
-					t.Fatal("scoped standalone send did not resolve")
+				if d.State != "pending" || len(r.fake.Sent) != 0 {
+					t.Fatal("scoped standalone request skipped review")
 				}
 			}
 		})

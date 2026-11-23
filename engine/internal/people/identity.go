@@ -169,6 +169,7 @@ func (s *Service) NormalizeMapping(lid, pn string) error {
 		}
 		xs = append(xs, hub.Mutation{Bucket: "memberships", ID: m.Group + ":" + m.Person, Delete: true})
 		m.Person = target
+		m.SuperAdmin = m.SuperAdmin || merged[m.Group].SuperAdmin
 		m.Admin = m.Admin || merged[m.Group].Admin
 		merged[m.Group] = m
 	}

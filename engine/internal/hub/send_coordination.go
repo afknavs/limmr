@@ -22,6 +22,10 @@ func (s *Service) ApplyCoordinatedResult(a model.Approval, state string) error {
 		if !alreadySent {
 			d.Status = state
 		}
+		if d.State != state {
+			now := s.Now().UTC()
+			d.UpdatedAt = &now
+		}
 		d.State = state
 		d.Upload = a.Upload
 		d.SentAt = a.SentAt

@@ -1,6 +1,6 @@
 # MCP client workflow
 
-The local and remote transports advertise the same **20 tools** regardless of capabilities.
+The local and remote transports advertise the same **21 tools** regardless of capabilities.
 Each call rechecks permissions, circle/chat visibility, expiry and hidden chats. Private admin
 tools are not exposed. The exact schemas are in [API.md](API.md#compact-mcp-catalog-t1).
 Start with `whoami`, then catch up using `get_updates`. Use `find`/`read` for relevant visible
@@ -22,13 +22,9 @@ Find a member by name with `find {types:["person"],query:"Maya"}`, or read
 Use the member's person ID or phone as `send.recipient` for text/files. The member must belong to
 a group this AI can read; both message and people reading must be enabled. Reactions and replies
 cannot start a chat. Other recipients return `not found`. An own-preset AI may supply a bare number
-without group membership only when its full digits appear in `owner_instruction`.
+without group membership when its full digits appear in the request quote. A signed first-contact request may also target a bare number.
 
-A first contact never uses a free rule. Only an own-preset **local foreground** AI with a quote
-naming the member (one whole name word or the complete number) can deliver directly. Other sends,
-including given/remote and unattended work, wait for approval in Limmr. `draft_only` saves a draft
-without sending/queuing; `send {draft_id}` may deliver a qualifying instructed draft or request
-Limmr approval, but cannot consume a pending approval. Handoffs cannot leave their granted chat.
+Starting a chat requires Mac approval or a one-time `owner_authorization` from the assistant host's owner-confirmation component. The proof binds the agent, linked account, exact recipient and SHA-256 of the final text. The owner registers the host's public key in Limmr. The host keeps its private key outside model context. Quotes and chat history only supply context. A rejected proof returns a reason and queues eligible requests for review. Existing chats ignore a supplied proof. Handoff sessions cannot start a chat.
 
 The client checks registration and resolves a phone address before a draft and again before delivery;
 LID-only members need a client mapping. No typing, presence or read receipt is sent. Approval rechecks
@@ -298,3 +294,10 @@ owner task API. It is weak evidence only: ask the owner before closing the task.
 Hints expire after seven days and clear on new owner activity or closure. They do
 not appear on Home, in Needs you, or as notifications. Automatic finished-rule
 endings record their reason and evidence in task history with owner undo.
+
+## Groups, polls, events and send status
+
+- `group(action=info,group=…)` reads visible members and their roles. `create` takes a name and 1–50 people. `add` and `remove` take an explicit list of 1–20 members. Each mutation needs Mac approval. Member statuses explain registration, group membership and privacy restrictions. A private invite needs a separate `group(action=invite,group=…,member=…)` request after WhatsApp returns `invite_required`.
+- `send` accepts a `poll` with question, 2–12 unique options and optional `multiple`. An `event` takes title, RFC3339 start, IANA timezone and optional end, location, HTTPS link and description. Creation follows the chat's send rule. `event_update` and `event_cancel` require a creator-owned event message ID and Mac approval. The live client reports `event_edit_unsupported` when it cannot encrypt an edit.
+- `get {id,chat?}` and `read` return native poll options, voters, counts and availability, or event times, timezone source, cancellation and RSVP lists. A missing poll secret produces null counts and an explanatory note. Votes and RSVPs use each person's latest response.
+- `send_status` includes `lifecycle`, optional failure, approval locator, authorization and member results. Lifecycle values are `draft`, `pending_approval`, `sending`, `sent`, `uncertain`, `failed`, `denied`, `expired` and `canceled`. `send {cancel:"<draft id>"}` withdraws your own draft or pending review. Identical pending/sending requests and sends acknowledged in the last ten minutes return `deduplicated:true`. `allow_repeat:true` skips the recent-sent window. See the [wire contract](lanes/wa-native-contract.md) for all arguments and fields.

@@ -133,6 +133,7 @@ struct AgentDetail: View {
             })
         ).disabled(store.busy)
         if agent.preset != "own" { IntegrationAccess(store: store, agent: agent) }
+        FirstContactAuthorization(store: store, agent: agent)
         if store.permissionsAgentID == agent.id {
           DisclosureGroup("More options", isExpanded: $more) {
             VStack(alignment: .leading, spacing: 16) {

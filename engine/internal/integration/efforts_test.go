@@ -16,7 +16,7 @@ func TestEffortsMCPRoutesAndPermissions(t *testing.T) {
 	run := func(action string, args map[string]any) (any, error) {
 		return r.call(t, "more", map[string]any{"action": action, "args": args})
 	}
-	if len(r.mc.Tools(r.a)) != 20 {
+	if len(r.mc.Tools(r.a)) != 21 {
 		t.Fatal("top-level catalog changed")
 	}
 	v, e := run("efforts.list", map[string]any{"q": "Saturday"})

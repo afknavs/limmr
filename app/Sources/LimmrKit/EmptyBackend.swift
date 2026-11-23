@@ -23,6 +23,9 @@ public struct EmptyBackend: Backend {
           linked: false, connected: false, accountName: "", pendingApprovals: 0, agents: [],
           health: "ok"))
     case "/v1/agents": return try Wire.data(AgentsResponse(agents: []))
+    case "/v1/outbox": return try Wire.data(OutboxResponse(items: []))
+    case "/v1/outbox/counts": return try Wire.data(OutboxCounts(pendingApproval: 0, failed24h: 0, expired24h: 0))
+    case "/v1/first-contact/optins": return try Wire.data(FirstContactOptinsResponse(optins: []))
     case "/v1/approvals": return try Wire.data(ApprovalsResponse(approvals: []))
     case "/v1/activity": return try Wire.data(ActivityPage(items: [], nextBefore: nil))
     case "/v1/health": return try Wire.data(HealthResponse(checks: [], health: "ok"))

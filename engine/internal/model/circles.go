@@ -126,6 +126,8 @@ type BriefSettings struct {
 	Time    string `json:"time"`
 }
 type Draft struct {
+	SendInfo
+	DraftOnly bool `json:"draft_only,omitempty"`
 	FirstContactInfo
 	FirstContactUnattended bool            `json:"first_contact_unattended,omitempty"`
 	NextStep               string          `json:"next_step,omitempty"`

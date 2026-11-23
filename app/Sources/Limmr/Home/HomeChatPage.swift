@@ -28,8 +28,7 @@ struct HomeChatPage: View {
               Spacer()
               Text(store.relativeTime(message.timestamp)).font(.caption).foregroundStyle(AccessibleSecondary())
             }
-            Text(message.displayText)
-              .font(.callout).textSelection(.enabled)
+            WhatsAppMessageContent(message: message)
           }
           Divider()
         }

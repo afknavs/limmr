@@ -49,12 +49,6 @@ struct HomeView: View {
                     if let notice = store.taskQuietNotice {
                       HStack { Text(notice); Button("Undo") { Task { await store.undoQuietTask() } } }
                     }
-                    if !store.pending.isEmpty {
-                      VStack(alignment: .leading, spacing: 12) {
-                        Text("Approvals").font(LimmrTheme.TypeScale.section)
-                        ForEach(store.pending) { item in ApprovalCard(store: store, approval: item).id(item.id) }
-                      }.id("approvals")
-                    }
                     if !store.home.queued.isEmpty { block("queued").id("queued") }
                     if !store.home.needsReply.isEmpty { block("needs_reply") }
                     if !store.home.waiting.isEmpty { block("triggers") }
@@ -102,7 +96,7 @@ struct HomeView: View {
     switch row.kind {
     case "task": store.openTask(row.target)
     case "person": store.openPeopleRoute(.person(row.target))
-    case "approval": store.selectedApproval = row.target; proxy.scrollTo(row.target, anchor: .center)
+    case "approval": store.openApprovals(row.target)
     case "queued": store.selectedApproval = row.target; proxy.scrollTo(row.target, anchor: .center)
     default: break
     }

@@ -258,7 +258,11 @@ struct RuntimePaths {
     }
     private var seen = Set<String>()
     private let active: Bool
-    init(active: Bool) { self.active = active; super.init() }
+    init(active: Bool) {
+        self.active = active && Bundle.main.bundleURL.pathExtension == "app"
+        super.init()
+        if self.active { UNUserNotificationCenter.current().delegate = self }
+    }
     func authorize() async throws {
         guard active else { return }
         let center = UNUserNotificationCenter.current()
@@ -276,8 +280,10 @@ struct RuntimePaths {
         center.removeDeliveredNotifications(withIdentifiers: Array(seen.subtracting(pending)))
         for approval in approvals where approval.isPending && !seen.contains(approval.id) {
             let content = UNMutableNotificationContent()
-            content.title = "A message is waiting for you"
-            content.body = "Review the recipient and exact text in Limmr."
+            let native = WANativePresentation.isNative(approval.kind)
+            content.title = "Waiting for your approval"
+            content.body = native ? WANativePresentation.title(kind: approval.kind, action: approval.action, chatName: approval.chatName ?? "the WhatsApp chat")
+                : "Review the recipient and exact text in Limmr."
             content.categoryIdentifier = "approval"
             content.userInfo = ["approval_id": approval.id]
             center.add(.init(identifier: approval.id, content: content, trigger: nil))
@@ -292,7 +298,16 @@ struct RuntimePaths {
         let action = response.actionIdentifier
         await MainActor.run {
             if action == "approve" || action == "deny" { resolve?(id, action == "approve") }
-            else if let url = URL(string: "limmr://approvals/\(id)") { navigate?(url) }
+            else {
+                var link = URLComponents()
+                link.scheme = "limmr"
+                link.host = "approvals"
+                let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-._~@"))
+                if let segment = id.addingPercentEncoding(withAllowedCharacters: allowed) {
+                    link.percentEncodedPath = "/" + segment
+                    if let url = link.url { navigate?(url) }
+                }
+            }
         }
     }
 }

@@ -8,7 +8,7 @@ enum AppCommand: Equatable {
 }
 
 enum ActivityRoute: Hashable {
-  case effort(String), task(String)
+  case effort(String), task(String), approvals, approval(String), outbox
 }
 
 extension AppStore {
@@ -36,6 +36,7 @@ extension AppStore {
   }
 
   var activityBackTitle: String {
+    if activityPath.dropLast().last == .outbox { return "Outbox" }
     if page == .tasks { return "Tasks" }
     if activityReturnPage == .circles { return peopleTitle(activityReturnPath.last) }
     return switch activityReturnPage {
@@ -48,6 +49,7 @@ extension AppStore {
 
   /// Back from a task or effort: to the page it was opened from, else the Activity list.
   func leaveActivityRoute() {
+    if activityPath.count > 1, activityPath.dropLast().last == .outbox { activityPath.removeLast(); return }
     if page == .tasks { if !activityPath.isEmpty { activityPath.removeLast() }; return }
     if let origin = activityReturnPage {
       let path = activityReturnPath

@@ -1,0 +1,31 @@
+{
+  "action": {
+    "multiple": true,
+    "options": [
+      "Friday",
+      "Saturday"
+    ],
+    "question": "Which day?"
+  },
+  "agent_id": "bNBk8MX_AUoK2ntKVUVzyW21urlNhiBE",
+  "approval": {
+    "expires_at": "2026-10-16T12:30:00Z",
+    "id": "0XIozlpAIb-rFa2idA7fWmAOLrlbNuvd",
+    "url": "limmr://approvals/0XIozlpAIb-rFa2idA7fWmAOLrlbNuvd",
+    "where": "Limmr → Approvals (menu bar badge shows the count)"
+  },
+  "chat_jid": "120363000000000001@g.us",
+  "created_at": "2026-10-16T12:00:00Z",
+  "deduplicated": true,
+  "delivered_count": 0,
+  "edited": false,
+  "expires_at": "2026-10-16T12:30:00Z",
+  "id": "0XIozlpAIb-rFa2idA7fWmAOLrlbNuvd",
+  "kind": "poll",
+  "lifecycle": "pending_approval",
+  "payload_sha256": "25728ab858e27f541d517295c8da97de6b18f951305fb2b05ed5a65c4585ec0f",
+  "read_count": 0,
+  "state": "pending",
+  "status": "queued",
+  "text": "Which day?"
+}

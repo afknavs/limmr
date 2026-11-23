@@ -188,6 +188,9 @@ func run() error {
 		if e = demo.Seed(h, p, link); e != nil {
 			return e
 		}
+		if e = demo.ConfigureNativeFake(h, fake); e != nil {
+			return e
+		}
 	}
 	wo := watches.Options{MCPURL: fmt.Sprintf("http://127.0.0.1:%d/mcp", *port)}
 	if *demoMode {

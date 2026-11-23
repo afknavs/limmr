@@ -4,12 +4,19 @@ import (
 	"context"
 	"limmr/internal/dbutil"
 	"limmr/internal/model"
+	"strings"
 	"sync"
 	"time"
 )
 
 // Fake never constructs a Whatsmeow client and cannot access the network.
+func (f *Fake) LinkedAccount() string { f.mu.Lock(); defer f.mu.Unlock(); return f.AccountJID }
+
 type Fake struct {
+	Unsupported       map[string]bool
+	Groups            map[string]GroupSnapshot
+	InviteRequired    map[string]bool
+	AccountJID        string
 	RecipientMappings map[string]string
 	NotOnWhatsApp     map[string]bool
 	RecipientError    error
@@ -68,6 +75,16 @@ func (f *Fake) Send(ctx context.Context, a model.Approval) (string, error) {
 	}
 	if f.Messages != nil {
 		now := time.Now().UTC()
+		if strings.HasPrefix(a.Kind, "event") {
+			if err := f.applyEvent(a, id); err != nil {
+				return "", err
+			}
+		}
+		if a.Kind == "poll" {
+			if err := f.Messages.saveNative(a.ChatJID, id, "poll", pollFromAction(a.Action), !f.Unsupported["poll_votes"]); err != nil {
+				return "", err
+			}
+		}
 		_ = f.Messages.PutMessage(model.Message{ID: id, ChatJID: a.ChatJID, Sender: "me", Content: a.Text, Timestamp: now, IsFromMe: true})
 	}
 	return id, nil

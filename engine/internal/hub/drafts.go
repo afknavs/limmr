@@ -21,11 +21,15 @@ func Background(ctx context.Context, a model.Agent) bool {
 
 // SendOptions carries the owner's quoted request, not a change to permissions.
 type SendOptions struct {
-	TaskID           string
-	DraftOnly        bool
-	OwnerInstruction string
-	QueueForApproval bool
-	AsDocument       bool
+	alreadySent        map[string]bool
+	Action             map[string]any
+	OwnerAuthorization string
+	TaskID             string
+	AllowRepeat        bool
+	DraftOnly          bool
+	OwnerInstruction   string
+	QueueForApproval   bool
+	AsDocument         bool
 }
 
 func sendOptions(options []SendOptions) (SendOptions, error) {
@@ -39,11 +43,14 @@ func sendOptions(options []SendOptions) (SendOptions, error) {
 	return o, nil
 }
 func instructed(a model.Agent, d model.Draft) bool {
-	return a.Preset == "own" && d.OwnerInstruction != "" && (!d.FirstContact || a.Transport != "remote" && !d.FirstContactUnattended && quoteNamesContact(d.OwnerInstruction, d.FirstContactInfo))
+	if d.FirstContact {
+		return d.OwnerAuthorization != nil && d.OwnerAuthorization.Accepted
+	}
+	return a.Preset == "own" && d.OwnerInstruction != ""
 }
 func parkForReview(ctx context.Context, a model.Agent, d model.Draft) bool {
-	if d.FirstContact && !instructed(a, d) {
-		return true
+	if d.FirstContact {
+		return d.QueueForApproval || !instructed(a, d)
 	}
 	if d.QueueForApproval || d.Rule == "ask_in_limmr" {
 		return true
@@ -138,7 +145,8 @@ func (s *Service) DraftMessageVariations(ctx context.Context, a model.Agent, cha
 func (s *Service) DraftSend(ctx context.Context, a model.Agent, kind, chat, text, voice, reply, attachment string, sendNow bool, options ...SendOptions) (model.Draft, error) {
 	return s.draftSend(ctx, a, kind, chat, text, voice, reply, attachment, sendNow, nil, "", options...)
 }
-func (s *Service) draftSend(ctx context.Context, a model.Agent, kind, chat, text, _, reply, attachment string, sendNow bool, variations []string, key string, options ...SendOptions) (model.Draft, error) {
+func (s *Service) draftSend(ctx context.Context, a model.Agent, kind, chat, text, _, reply, attachment string, sendNow bool, variations []string, key string, options ...SendOptions) (result model.Draft, retErr error) {
+	defer func() { result = s.present(result) }()
 	done, err := s.beginOutbound()
 	if err != nil {
 		return model.Draft{}, err
@@ -152,6 +160,9 @@ func (s *Service) draftSend(ctx context.Context, a model.Agent, kind, chat, text
 	chat, resolveErr = s.ResolveChat(chat)
 	if resolveErr != nil {
 		return model.Draft{}, resolveErr
+	}
+	if err := s.captureRepeatWindow(a.ID, &o); err != nil {
+		return model.Draft{}, err
 	}
 	s.shared().mu.Lock()
 	defer s.shared().mu.Unlock()
@@ -169,8 +180,11 @@ func (s *Service) draftSend(ctx context.Context, a model.Agent, kind, chat, text
 		current.RunChat = a.RunChat
 		a = current
 		if previous, e := s.keyedDraft(a.ID, key); e == nil {
-			if previous.FirstContact && !s.canSeeContactDraft(a, previous) || !previous.FirstContact && (!s.CanChat(&a, previous.ChatJID) || a.RunChat != "" && previous.ChatJID != a.RunChat) {
+			if !s.visibleSend(a, previous) {
 				return model.Draft{}, model.ErrNotFound
+			}
+			if err := s.expireItem(&previous); err != nil {
+				return model.Draft{}, err
 			}
 			return previous, nil
 		} else if e != model.ErrNotFound {
@@ -181,7 +195,7 @@ func (s *Service) draftSend(ctx context.Context, a model.Agent, kind, chat, text
 	if e != nil {
 		return model.Draft{}, e
 	}
-	if !model.Contains([]string{"message", "file", "reaction"}, kind) || len(text) > 65536 || kind == "message" && strings.TrimSpace(text) == "" || kind == "reaction" && reply == "" {
+	if !model.Contains([]string{"message", "file", "reaction", "poll", "event", "event_update", "event_cancel"}, kind) || len(text) > 65536 || kind == "message" && strings.TrimSpace(text) == "" || kind == "reaction" && reply == "" {
 		return model.Draft{}, model.ErrInvalid
 	}
 	if reply != "" {
@@ -195,7 +209,41 @@ func (s *Service) draftSend(ctx context.Context, a model.Agent, kind, chat, text
 		}
 	}
 	d := model.Draft{ID: dbutil.ID(), AgentID: a.ID, ChatJID: chat, FinalText: text, Rule: rule, NeedsConfirmation: rule != "free", CreatedAt: s.Now().UTC(), ExpiresAt: s.Now().UTC().Add(30 * time.Minute), State: "draft", Kind: kind, ReplyTo: reply}
+	d.Action = o.Action
+	if err := s.checkNative(d); err != nil {
+		return model.Draft{}, err
+	}
+	if d.Kind == "event_update" || d.Kind == "event_cancel" {
+		// The owner reviews a change to a specific event: carry what it is now,
+		// so the card can say which event and show old → new.
+		id, _ := d.Action["message_id"].(string)
+		if before, _, err := s.Messages.StoredEvent(d.ChatJID, id); err == nil {
+			action := map[string]any{}
+			for k, v := range d.Action {
+				action[k] = v
+			}
+			action["before"] = before
+			d.Action = action
+		}
+	}
+	d.DraftOnly = o.DraftOnly
 	d.FirstContactInfo = contact
+	if err := s.authorize(&d, o.OwnerAuthorization); err != nil {
+		return model.Draft{}, err
+	}
+	// A bare number is eligible without a readable source group only through the
+	// owner's own quoted digits or an accepted proof. A rejected token must not
+	// make an otherwise ineligible number reachable, even as a review card.
+	if d.FirstContact && d.FirstContactGroup == nil && o.OwnerAuthorization != "" &&
+		(d.OwnerAuthorization == nil || !d.OwnerAuthorization.Accepted) &&
+		(a.Preset != "own" || !quoteNamesContact(o.OwnerInstruction, d.FirstContactInfo)) {
+		return model.Draft{}, model.ErrNotFound
+	}
+	if d.FirstContact && o.OwnerAuthorization != "" {
+		if err := s.checkFirstContactLimit(); err != nil {
+			return model.Draft{}, err
+		}
+	}
 	d.FirstContactUnattended = d.FirstContact && (Background(ctx, a) || o.TaskID != "")
 	if d.FirstContact {
 		d.NextStep = "Reply access still follows your existing permissions."
@@ -218,7 +266,7 @@ func (s *Service) draftSend(ctx context.Context, a model.Agent, kind, chat, text
 	d.NeedsConfirmation = rule != "free" && !instructed(a, d) || d.QueueForApproval || rule == "ask_in_limmr"
 	d.Key = key
 	d.Status = "queued"
-	if rule == "confirm" {
+	if rule == "confirm" && d.NeedsConfirmation && !o.DraftOnly {
 		d.ApprovalID = d.ID
 	}
 	d.Variations = variations
@@ -228,6 +276,13 @@ func (s *Service) draftSend(ctx context.Context, a model.Agent, kind, chat, text
 			return d, e
 		}
 		d.Attachment = &at
+	}
+	d.PayloadSHA256 = payloadDigest(d)
+	if previous, found, err := s.duplicate(d, o); err != nil || found {
+		if found && d.OwnerAuthorization != nil {
+			previous.OwnerAuthorization = d.OwnerAuthorization
+		}
+		return previous, err
 	}
 	if identity, ok := HandoffIdentity(ctx); ok {
 		d.HandoffID = identity.HandoffID
@@ -239,6 +294,12 @@ func (s *Service) draftSend(ctx context.Context, a model.Agent, kind, chat, text
 		if mode == "park" {
 			return s.parkDraft(d, "Handoff quiet hours or reply budget requires review.")
 		}
+	}
+	if d.Kind == "event_update" || d.Kind == "event_cancel" {
+		d.State = "pending"
+		d.ApprovalID = d.ID
+		d.NeedsConfirmation = true
+		return d, s.Repo.Put("drafts", d.ID, d)
 	}
 	if o.DraftOnly {
 		return d, s.Repo.Put("drafts", d.ID, d)
@@ -254,14 +315,19 @@ func (s *Service) draftSend(ctx context.Context, a model.Agent, kind, chat, text
 		return d, e
 	}
 	if instructed(a, d) {
-		return s.deliverDraft(ctx, d, "owner_instruction")
+		via := "owner_instruction"
+		if d.FirstContact {
+			via = "owner_authorization"
+		}
+		return s.deliverDraft(ctx, d, via)
 	}
 	if sendNow && rule == "free" {
 		return s.deliverDraft(ctx, d, "free")
 	}
 	return d, nil
 }
-func (s *Service) SendDraft(ctx context.Context, a model.Agent, id string, options ...SendOptions) (model.Draft, error) {
+func (s *Service) SendDraft(ctx context.Context, a model.Agent, id string, options ...SendOptions) (result model.Draft, retErr error) {
+	defer func() { result = s.present(result) }()
 	done, err := s.beginOutbound()
 	if err != nil {
 		return model.Draft{}, err
@@ -270,6 +336,9 @@ func (s *Service) SendDraft(ctx context.Context, a model.Agent, id string, optio
 	o, e := sendOptions(options)
 	if e != nil {
 		return model.Draft{}, e
+	}
+	if err := s.captureRepeatWindow(a.ID, &o); err != nil {
+		return model.Draft{}, err
 	}
 	s.shared().mu.Lock()
 	defer s.shared().mu.Unlock()
@@ -280,8 +349,17 @@ func (s *Service) SendDraft(ctx context.Context, a model.Agent, id string, optio
 	if e := s.Repo.Get("drafts", id, &d); e != nil {
 		return d, e
 	}
-	if d.AgentID != a.ID {
+	if d.AgentID != a.ID || a.RunChat != "" && d.ChatJID != a.RunChat {
 		return model.Draft{}, model.ErrNotFound
+	}
+	if d.State == "draft" && d.DraftOnly && s.visibleSend(a, d) {
+		d.PayloadSHA256 = payloadDigest(d)
+		if previous, found, err := s.duplicate(d, o); found || err != nil {
+			return previous, err
+		}
+	}
+	if err := s.expireItem(&d); err != nil {
+		return d, err
 	}
 	if d.FirstContact {
 		if !s.canSeeContactDraft(a, d) {
@@ -292,6 +370,15 @@ func (s *Service) SendDraft(ctx context.Context, a model.Agent, id string, optio
 		}
 		if d.State != "draft" || !s.Now().Before(d.ExpiresAt) {
 			return d, model.ErrConflict
+		}
+		if _, bound := HandoffIdentity(ctx); bound || a.RunChat != "" {
+			return model.Draft{}, model.ErrForbidden
+		}
+		if err := s.authorize(&d, o.OwnerAuthorization); err != nil {
+			return d, err
+		}
+		if err := s.recheckProof(&d); err != nil {
+			return d, err
 		}
 		current, err := s.recheckFirstContact(ctx, d)
 		if err != nil {
@@ -309,7 +396,11 @@ func (s *Service) SendDraft(ctx context.Context, a model.Agent, id string, optio
 		if parkForReview(ctx, current, d) {
 			return s.parkFirstContact(d)
 		}
-		return s.deliverDraft(ctx, d, "owner_instruction")
+		via := "owner_instruction"
+		if d.FirstContact {
+			via = "owner_authorization"
+		}
+		return s.deliverDraft(ctx, d, via)
 	}
 	current, rule, e := s.sendAgent(a.ID, d.ChatJID)
 	if e != nil {
@@ -330,6 +421,9 @@ func (s *Service) SendDraft(ctx context.Context, a model.Agent, id string, optio
 		return d, model.ErrConflict
 	}
 
+	if err := s.authorize(&d, o.OwnerAuthorization); err != nil {
+		return d, err
+	}
 	d.Rule = rule
 	if current.Preset != "own" {
 		d.OwnerInstruction = ""
@@ -347,7 +441,11 @@ func (s *Service) SendDraft(ctx context.Context, a model.Agent, id string, optio
 		return s.parkDraft(d, "Draft requires your review in Limmr.")
 	}
 	if instructed(current, d) {
-		return s.deliverDraft(ctx, d, "owner_instruction")
+		via := "owner_instruction"
+		if d.FirstContact {
+			via = "owner_authorization"
+		}
+		return s.deliverDraft(ctx, d, via)
 	}
 
 	if rule == "confirm" && s.Now().Sub(d.CreatedAt) < 2*time.Second {
@@ -362,6 +460,9 @@ func (s *Service) SendDraft(ctx context.Context, a model.Agent, id string, optio
 
 // Caller holds mu. Persist the irreversible transition before invoking Messenger.
 func (s *Service) deliverDraft(ctx context.Context, d model.Draft, via string) (model.Draft, error) {
+	if err := s.checkNative(d); err != nil {
+		return d, err
+	}
 	if s.Messenger == nil {
 		return d, model.ErrConflict
 	}
@@ -370,7 +471,12 @@ func (s *Service) deliverDraft(ctx context.Context, d model.Draft, via string) (
 		if err != nil {
 			return d, err
 		}
-		if via != "mac" && (Background(ctx, a) || !instructed(a, d) || d.QueueForApproval || d.Rule == "ask_in_limmr") {
+		if via != "mac" {
+			if err := s.recheckProof(&d); err != nil {
+				return d, err
+			}
+		}
+		if via != "mac" && (!instructed(a, d) || d.QueueForApproval) {
 			return s.parkFirstContact(d)
 		}
 		if d.Kind != "message" && d.Kind != "file" || d.ReplyTo != "" {
@@ -382,6 +488,7 @@ func (s *Service) deliverDraft(ctx context.Context, d model.Draft, via string) (
 	} else if mode == "park" {
 		return s.parkDraft(d, "Handoff quiet hours or reply budget requires review.")
 	}
+	d.PayloadSHA256 = payloadDigest(d)
 	d.State = "sending"
 	d.Status = "queued"
 	if d.Attachment != nil {
@@ -403,7 +510,7 @@ func (s *Service) deliverDraft(ctx context.Context, d model.Draft, via string) (
 		return d, e
 	}
 	ctx = model.WithUploadProgress(ctx, func(p model.UploadProgress) error { d.Upload = &p; return s.Repo.Put("drafts", d.ID, d) })
-	id, e := s.Messenger.Send(ctx, model.Approval{FirstContactInfo: d.FirstContactInfo, AsDocument: d.AsDocument, MessageID: reserved, ID: d.ID, AgentID: d.AgentID, ChatJID: d.ChatJID, Kind: d.Kind, Text: d.FinalText, Attachment: d.Attachment, ReplyTo: d.ReplyTo, State: "approved", CreatedAt: d.CreatedAt, ExpiresAt: d.ExpiresAt})
+	id, e := s.Messenger.Send(ctx, model.Approval{SendInfo: d.SendInfo, FirstContactInfo: d.FirstContactInfo, AsDocument: d.AsDocument, MessageID: reserved, ID: d.ID, AgentID: d.AgentID, ChatJID: d.ChatJID, Kind: d.Kind, Text: d.FinalText, Attachment: d.Attachment, ReplyTo: d.ReplyTo, State: "approved", CreatedAt: d.CreatedAt, ExpiresAt: d.ExpiresAt})
 	if e == ErrSendQueued {
 		d.State = "queued_peer"
 		d.Status = "queued"
@@ -414,6 +521,7 @@ func (s *Service) deliverDraft(ctx context.Context, d model.Draft, via string) (
 		d.MessageID = reserved
 	} else if e != nil {
 		d.State = "failed"
+		d.Failure = deliveryFailure(e)
 		d.Status = "failed"
 	} else {
 		d.State = "sent"
@@ -422,7 +530,18 @@ func (s *Service) deliverDraft(ctx context.Context, d model.Draft, via string) (
 		at := s.Now().UTC()
 		d.SentAt = &at
 	}
-	if e = s.Repo.Put("drafts", d.ID, d); e != nil {
+	updated := s.Now().UTC()
+	d.UpdatedAt = &updated
+	completed := []Mutation{{Bucket: "drafts", ID: d.ID, Value: d}}
+	if d.SuggestionID != "" {
+		var x model.Suggestion
+		if err := s.Repo.Get("suggestions", d.SuggestionID, &x); err != nil {
+			return d, err
+		}
+		x.State = d.State
+		completed = append(completed, Mutation{Bucket: "suggestions", ID: x.ID, Value: x})
+	}
+	if e = s.Repo.Apply(completed...); e != nil {
 		return d, e
 	}
 	if d.State == "sent" {
@@ -494,7 +613,7 @@ func (s *Service) DismissSuggestion(id string) error {
 		if err != nil && err != model.ErrNotFound {
 			return err
 		}
-		if err == nil && d.State == "suggested" && d.Attachment != nil {
+		if err == nil && d.State == "suggested" {
 			d.State = "denied"
 			d.Status = "failed"
 			mutations = append(mutations, Mutation{Bucket: "drafts", ID: d.ID, Value: d})
@@ -511,7 +630,8 @@ func (s *Service) DismissSuggestion(id string) error {
 func (s *Service) SendSuggestion(ctx context.Context, id string, text *string) (model.Draft, error) {
 	return s.SendSuggestionOptions(ctx, id, SuggestionSend{Text: text})
 }
-func (s *Service) SendSuggestionOptions(ctx context.Context, id string, options SuggestionSend) (model.Draft, error) {
+func (s *Service) SendSuggestionOptions(ctx context.Context, id string, options SuggestionSend) (result model.Draft, retErr error) {
+	defer func() { result = s.present(result) }()
 	done, err := s.beginOutbound()
 	if err != nil {
 		return model.Draft{}, err

@@ -9,6 +9,9 @@ struct RootView: View {
     switch route {
     case .activity(.task(let id)):
       TaskPage(store: store, id: id).navigationTitle((store.allTasks + store.home.tasks).first { $0.id == id }?.title ?? "Task")
+    case .activity(.approvals): ApprovalsPage(store: store)
+    case .activity(.approval(let id)): ApprovalsPage(store: store, approvalID: id).id(id)
+    case .activity(.outbox): OutboxPage(store: store)
     case .activity(.effort(let id)): EffortPage(store: store, id: id)
     case .people(.circle(let id)): CirclePage(store: store, id: id).navigationTitle(store.circleName(id))
     case .people(.person(let id)): CirclePersonPage(store: store, id: id)

@@ -59,6 +59,7 @@ import SwiftUI
     "setup-helper-error", "connect-picker", "connect-chatgpt", "connect-codex", "menubar",
     "settings", "settings-hidden", "settings-remote", "settings-health", "settings-advanced",
     "s2-sidebar", "s2-settings", "s2-about-settings", "s2-about-people", "s2-hidden-people", "s2-hidden-groups",
+    "wa-native-approvals", "wa-native-outbox", "wa-native-members", "wa-native-poll", "wa-native-event", "wa-native-optins",
     "remote",
   ]
   static func usesFixtureClock(page: String) -> Bool { !page.hasPrefix("preview-") }
@@ -88,7 +89,9 @@ import SwiftUI
     let waitingCount =
       page.hasPrefix("home-waiting-") ? Int(page.split(separator: "-").last ?? "") : nil
     let backend: (any Backend)?
-    if page.hasPrefix("u2-") {
+    if page.hasPrefix("wa-native-") {
+      backend = DemoBackend(waNative: true)
+    } else if page.hasPrefix("u2-") {
       backend = DemoBackend(u2Archived: true)
     } else if page == "t2-task-history-undo" {
       backend = TaskHistorySnapshotBackend()
@@ -466,6 +469,24 @@ import SwiftUI
         FileSendReviewCard(store: store, item: DemoData.fileSuggestion(image: page == "n1-file-image"))
           .frame(width: 620).padding(28).background { AppBackground() }
       })
+    case "wa-native-approvals":
+      content = AnyView(ApprovalsPage(store: store).n1PageSurface())
+    case "wa-native-outbox":
+      // Keep one pending sample so all lifecycle sections fit in the same frame.
+      await store.refreshOutbox()
+      store.outboxItems = store.outboxItems?.filter { $0.lifecycle != .pendingApproval || $0.kind == "group_invite" }
+      content = AnyView(OutboxPage(store: store).environment(\.snapshotOutboxLoaded, true).n1PageSurface())
+    case "wa-native-members":
+      content = AnyView(GroupPage(store: store, jid: WANativeDemo.groupID).n1PageSurface())
+    case "wa-native-poll":
+      content = AnyView(PollResultsView(poll: WANativeDemo.poll).frame(maxWidth: 680).padding(24)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top).n1PageSurface())
+    case "wa-native-event":
+      content = AnyView(WhatsAppEventView(event: WANativeDemo.event).frame(maxWidth: 680).padding(24)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top).n1PageSurface())
+    case "wa-native-optins":
+      content = AnyView(FirstContactAuthorization(store: store, agent: store.agents[0]).frame(maxWidth: 680).padding(24)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top).n1PageSurface())
     case "first-contact-approval":
       var approval = DemoData.approvals[0]
       approval.chatJid = "15550100901@s.whatsapp.net"

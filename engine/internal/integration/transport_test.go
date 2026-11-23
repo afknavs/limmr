@@ -77,8 +77,8 @@ func TestSDKClientThroughHTTPPipe(t *testing.T) {
 	ctx, session, client := sdkSession(t, r)
 	tools, e := session.ListTools(ctx, nil)
 	must(t, e)
-	if len(tools.Tools) != 20 {
-		t.Fatalf("want 20 tools, got %d", len(tools.Tools))
+	if len(tools.Tools) != 21 {
+		t.Fatalf("want 21 tools, got %d", len(tools.Tools))
 	}
 	who, e := session.CallTool(ctx, &mcp.CallToolParams{Name: "whoami", Arguments: map[string]any{}})
 	must(t, e)

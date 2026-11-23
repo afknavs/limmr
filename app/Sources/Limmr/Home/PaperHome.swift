@@ -17,6 +17,16 @@ struct PaperHomeContents: View {
     let main = rail > 0 ? width - rail - 24 : width
     VStack(alignment: .leading, spacing: 20) {
       header
+      if store.pendingApprovalCount > 0 {
+        Button { store.openApprovals() } label: {
+          HStack(spacing: 8) {
+            PaperMarker()
+            Text("Waiting for your approval · \(store.pendingApprovalCount)").font(LimmrTheme.TypeScale.section)
+            Spacer()
+            Image(systemName: "chevron.right").font(LimmrTheme.TypeScale.meta).accessibilityHidden(true)
+          }.padding(12).n1Card().contentShape(Rectangle())
+        }.buttonStyle(.plain)
+      }
       if !query.isEmpty {
         VStack(alignment: .leading, spacing: 12) {
           if let searchError { Text(searchError) }

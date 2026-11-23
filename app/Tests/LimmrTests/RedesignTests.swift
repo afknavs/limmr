@@ -205,10 +205,10 @@ struct RedesignTests {
     }
   }
 
-  @MainActor @Test func approvalDeepLinkGoesHome() {
+  @MainActor @Test func approvalDeepLinkOpensTheApprovalsList() {
     let store = AppStore(demo: true, snapshot: true)
-    store.navigate(URL(string: "limmr://approvals/a1")!)
-    #expect(store.page == .overview && store.selectedApproval == "a1")
+    store.navigate(URL(string: "limmr://approvals")!)
+    #expect(store.page == .activity && store.pendingActivityRoute == .approvals)
     #expect(Page.allCases.map(\.rawValue) == ["Home", "Tasks", "People", "Activity"])
   }
 

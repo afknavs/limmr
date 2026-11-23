@@ -47,7 +47,7 @@ func TestA2MCPClientAudit(t *testing.T) {
 	ctx, session, _ := sdkSession(t, r)
 	tools, err := session.ListTools(ctx, nil)
 	must(t, err)
-	if len(tools.Tools) != 20 {
+	if len(tools.Tools) != 21 {
 		t.Fatal("catalog changed")
 	}
 	data, err := json.Marshal(tools)
@@ -176,6 +176,8 @@ func auditInput(t *testing.T, r *rig, old map[string]map[string]any, name string
 		return map[string]any{"query": "Maya"}
 	case "read":
 		return map[string]any{"mode": "chat", "chat_jid": chatA}
+	case "group":
+		return map[string]any{"action": "info", "group": groupA}
 	case "get":
 		return map[string]any{"kind": "person", "id": "maya"}
 	case "people":

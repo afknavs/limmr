@@ -267,5 +267,6 @@ func sendOptions(args Args) hub.SendOptions {
 	queue, _ := args["queue_for_approval"].(bool)
 	asDocument, _ := args["as_document"].(bool)
 	draftOnly, _ := args["draft_only"].(bool)
-	return hub.SendOptions{TaskID: args.str("task_id"), DraftOnly: draftOnly, OwnerInstruction: args.str("owner_instruction"), QueueForApproval: queue, AsDocument: asDocument}
+	repeat, _ := args["allow_repeat"].(bool)
+	return hub.SendOptions{OwnerAuthorization: args.str("owner_authorization"), AllowRepeat: repeat, TaskID: args.str("task_id"), DraftOnly: draftOnly, OwnerInstruction: args.str("owner_instruction"), QueueForApproval: queue, AsDocument: asDocument}
 }

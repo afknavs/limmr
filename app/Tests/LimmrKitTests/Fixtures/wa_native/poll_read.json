@@ -1,0 +1,40 @@
+{
+  "author": {
+    "agent_id": "bNBk8MX_AUoK2ntKVUVzyW21urlNhiBE",
+    "agent_name": "Example AI",
+    "type": "agent"
+  },
+  "chat": "120363000000000001@g.us",
+  "chat_jid": "120363000000000001@g.us",
+  "content": "Which day?",
+  "counts_complete": false,
+  "id": "3EB00D2AC416606B0E96",
+  "is_from_me": true,
+  "message_id": "3EB00D2AC416606B0E96",
+  "multiple": true,
+  "note": "Votes cast before this Mac was linked are not visible.",
+  "options": [
+    {
+      "name": "Friday",
+      "voters": [
+        {
+          "name": "Leo Park",
+          "person_id": "leo"
+        }
+      ],
+      "votes": 1
+    },
+    {
+      "name": "Saturday",
+      "voters": [],
+      "votes": 0
+    }
+  ],
+  "question": "Which day?",
+  "selectable_count": 0,
+  "sender": "me",
+  "timestamp": "2026-11-19T14:35:36.896202Z",
+  "total_voters": 1,
+  "type": "poll",
+  "voters_available": true
+}

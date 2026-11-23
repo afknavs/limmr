@@ -33,6 +33,7 @@ import SwiftUI
     if !snapshot && !updateHelper && !initialStore.demo {
       // App-lifetime task: closing a window must not stop pairing reviews.
       Task { await initialStore.monitorRemotePairings() }
+      Task { await initialStore.monitorApprovalBadge() }
     }
     if snapshot {
       NSApplication.shared.setActivationPolicy(.prohibited)
@@ -64,8 +65,8 @@ import SwiftUI
               await store.system.startup.recover(using: store.system)
             }
             await store.refresh()
-            if store.status?.linked == false
-              || (!store.demo && store.system.startup.phase == .newInstall)
+            if !store.hasApprovalRoute && (store.status?.linked == false
+              || (!store.demo && store.system.startup.phase == .newInstall))
             {
               store.showSetup = true
             }
@@ -111,10 +112,11 @@ import SwiftUI
     } label: {
       if !store.snapshot {
         Label {
-          Text(store.pending.isEmpty ? "Limmr" : "\(store.pending.count)")
+          Text(store.pendingApprovalCount == 0 ? "Limmr" : "\(store.pendingApprovalCount)")
+            .accessibilityLabel("Limmr, \(store.pendingApprovalCount) waiting for approval")
         } icon: {
           Image(systemName: "bubble.left.and.text.bubble.right")
-        }
+        }.labelStyle(.titleAndIcon)
       }
     }
     .menuBarExtraStyle(.window)

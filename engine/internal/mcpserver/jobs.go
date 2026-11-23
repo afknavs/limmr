@@ -8,6 +8,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"limmr/internal/circles"
 	"limmr/internal/model"
+	"limmr/internal/wa"
 )
 
 // Each old contract stays available, including its validation and output shape.
@@ -38,7 +39,7 @@ func calledAs(name string) string {
 	return ""
 }
 func isJob(name string) bool {
-	return model.Contains([]string{"find", "read", "get", "people", "brief", "remember", "circles", "send", "send_status", "watch", "more", "task"}, name)
+	return model.Contains([]string{"find", "read", "get", "group", "people", "brief", "remember", "circles", "send", "send_status", "watch", "more", "task"}, name)
 }
 
 // Union schemas stay compact. Each action is validated against its full
@@ -66,7 +67,7 @@ func Catalog() []Tool {
 	read := union("read", "Read messages and chat metadata. chat: chat_jid, limit/offset (newest first); around: chat_jid,message_id,radius 0..50; since: id (circle/topic; omit=all), since/cursor RFC3339, page_token. Follow next_page_token; inspect author.type.", "mode", "list_messages", "get_message_context", "catch_up")
 	choice(&read, "mode", "chat", "around", "since")
 	read.InputSchema["properties"].(map[string]any)["cursor"] = map[string]any{"type": "string"}
-	get := def("get", "Read kind=person|circle|group by id; owner_profile needs no id; summaries: id=chat JID, optional limit.", "kind", "id limit:integer")
+	get := def("get", "Read a message by id and optional chat. Or use kind=person|circle|group|summaries with id, or owner_profile.", "", "kind id chat limit:integer")
 	choice(&get, "kind", "person", "circle", "group", "owner_profile", "summaries")
 	people := union("people", "near: focus,depth,limit for graph neighbours; to_understand: frequent contacts missing context. Owner reviews proposals.", "view", "people_near")
 	choice(&people, "view", "near", "to_understand")
@@ -79,10 +80,22 @@ func Catalog() []Tool {
 	choice(&remember, "kind", "fact", "relation", "person_update", "role", "owner_profile", "summary", "topic_add", "topic_update")
 	cs := union("circles", "list; propose: name,kind,chats,people,why,goal?,task_override_reason?; add/update: circle_id,chats,people,why (additive). Current chats; merge half-overlap. Own AIs: Undo; given AIs: review.", "action", "list_circles", "propose_circle", "add_to_circle")
 	choice(&cs, "action", "list", "propose", "add", "update")
-	send := union("send", "Send text/file or react={emoji,message_id}. recipient=chat|person id|phone. New: readable-group member or own quoted number; Limmr approval unless own local foreground quote names them. Own AIs: owner_instruction quote; else confirm final_text for consent. queue_for_approval=requested review; draft_only=never send; draft_id=send draft. One source: attachment_id|content_text|content_base64|url|file|path (local only). Documents 100 MiB; image/video/audio 16 MiB; decoded base64 8 MiB. filename,as_document optional (needs: sending).", "", "send_message", "send_file", "send_draft")
+	send := union("send", "Send text, file, react, poll or event to recipient. event_update/cancel need Mac review. First contact needs review or signed owner_authorization. For existing chats quote owner_instruction or confirm final_text. queue_for_approval requests review. draft_only saves, draft_id confirms, cancel withdraws. One file source: attachment_id|content_text|content_base64|url|file|path (local only). Documents 100 MiB, media 16 MiB, decoded base64 8 MiB. filename/as_document optional (needs: sending).", "", "send_message", "send_file", "send_draft")
 	sp := send.InputSchema["properties"].(map[string]any)
 	delete(sp, "voice")
 	delete(sp, "signed")
+	eventFields := func(keys ...string) map[string]any {
+		fields := map[string]any{}
+		for _, k := range keys {
+			fields[k] = map[string]any{"type": "string"}
+		}
+		return map[string]any{"type": "object", "properties": fields, "additionalProperties": false}
+	}
+	sp["event"] = eventFields("title", "start", "end", "timezone", "location", "link", "description")
+	sp["event_update"] = eventFields("message_id", "title", "start", "end", "timezone", "location", "link", "description")
+	sp["event_cancel"] = eventFields("message_id")
+	sp["poll"] = map[string]any{"type": "object", "properties": map[string]any{"question": map[string]any{"type": "string"}, "options": map[string]any{"type": "array", "items": map[string]any{"type": "string"}}, "multiple": map[string]any{"type": "boolean"}}, "additionalProperties": false, "required": []string{"question", "options"}}
+	sp["cancel"] = map[string]any{"type": "string"}
 	sp["draft_only"] = map[string]any{"type": "boolean"}
 	sp["react"] = map[string]any{"type": "object", "properties": map[string]any{"emoji": map[string]any{"type": "string"}, "message_id": map[string]any{"type": "string"}}, "required": []string{"emoji", "message_id"}, "additionalProperties": false}
 	fileSchema(&send)
@@ -94,11 +107,13 @@ func Catalog() []Tool {
 	more.InputSchema["properties"].(map[string]any)["args"] = map[string]any{"type": "object", "additionalProperties": true}
 	who := old["whoami"]
 	who.Description = "Call first: identity, permissions, connection health, setup; then scan chats."
-	xs := []Tool{who, old["get_updates"], old["get_digest"], find, read, old["scan_chats"], get, people, brief, remember, cs, send, status, old["upload_attachment"], old["notify_me"], old["download_media"], watch, old["suggest"], more, taskTool()}
+	group := def("group", "Read group info. Create/add/remove/invite need Mac approval. List members individually.", "action", "group name members:array member owner_instruction key allow_repeat:boolean")
+	choice(&group, "action", "info", "create", "add", "remove", "invite")
+	xs := []Tool{who, group, old["get_updates"], old["get_digest"], find, read, old["scan_chats"], get, people, brief, remember, cs, send, status, old["upload_attachment"], old["notify_me"], old["download_media"], watch, old["suggest"], more, taskTool()}
 	for i := range xs {
 		if isJob(xs[i].Name) {
-			write := model.Contains([]string{"brief", "remember", "circles", "send", "watch", "more", "task"}, xs[i].Name)
-			world := xs[i].Name == "send" || xs[i].Name == "more" || xs[i].Name == "watch"
+			write := model.Contains([]string{"brief", "remember", "circles", "send", "group", "watch", "more", "task"}, xs[i].Name)
+			world := xs[i].Name == "group" || xs[i].Name == "send" || xs[i].Name == "more" || xs[i].Name == "watch"
 			xs[i].Annotations = &mcp.ToolAnnotations{ReadOnlyHint: !write, DestructiveHint: boolPtr(write), OpenWorldHint: boolPtr(world)}
 		}
 		// The protocol is stated once in server Instructions, not per definition.
@@ -179,6 +194,33 @@ func (s *Service) callJob(ctx context.Context, a model.Agent, name string, args 
 		return call(target, fields)
 	}
 	switch name {
+	case "group":
+		action := args.str("action")
+		group := args.str("group")
+		if action == "info" {
+			if len(args) != 2 || group == "" {
+				return nil, model.ErrInvalid
+			}
+			g, err := s.Hub.GroupMembers(ctx, &a, group)
+			act.ChatJIDs = []string{group}
+			return map[string]any{"group": g}, err
+		}
+		members := stringsArg(args, "members")
+		if action == "invite" {
+			if args["members"] != nil || args.str("member") == "" {
+				return nil, model.ErrInvalid
+			}
+			members = []string{args.str("member")}
+		} else if args["member"] != nil {
+			return nil, model.ErrInvalid
+		}
+		if action != "create" && args["name"] != nil {
+			return nil, model.ErrInvalid
+		}
+		d, err := s.Hub.RequestGroup(ctx, a, "group_"+action, group, args.str("name"), args.str("key"), args.str("owner_instruction"), members, sendOptions(args))
+		act.Kind = "send_requested"
+		act.ChatJIDs = []string{d.ChatJID}
+		return d, err
 	case "task":
 		return s.callTask(ctx, a, args, act)
 	case "more":
@@ -212,6 +254,33 @@ func (s *Service) callJob(ctx context.Context, a model.Agent, name string, args 
 		// whoami is an unchanged public name, not a recursive dispatcher.
 		return s.callLegacy(ctx, a, target, Args(raw), act)
 	case "get":
+		if args.str("kind") == "" {
+			if !a.Permissions.ReadMessages {
+				return nil, model.ErrForbidden
+			}
+			if args.str("id") == "" {
+				return nil, model.ErrInvalid
+			}
+			_, visible, err := s.Hub.Visible(&a)
+			if err != nil {
+				return nil, err
+			}
+			ms, err := s.Hub.Messages.Messages(wa.Query{Chat: args.str("chat"), ID: args.str("id"), Limit: 2}, visible)
+			if err != nil {
+				return nil, err
+			}
+			if len(ms) != 1 {
+				return nil, model.ErrNotFound
+			}
+			m, err := s.Hub.Attribute(ms[0])
+			if err != nil {
+				return nil, err
+			}
+			err = s.Hub.ReadNative(&m, s.Hub.HiddenChatAccess())
+			act.ChatJIDs = []string{m.ChatJID}
+			act.MessageIDs = []string{m.ID}
+			return m, err
+		}
 		delete(fields, "kind")
 		delete(fields, "id")
 		target, key := "", ""
@@ -468,6 +537,18 @@ func (s *Service) sendJob(ctx context.Context, a model.Agent, args Args, act *mo
 	for k, v := range args {
 		fields[k] = v
 	}
+	if id := args.str("cancel"); id != "" {
+		if len(args) != 1 {
+			return nil, model.ErrInvalid
+		}
+		act.Kind = "cancel_requested"
+		return s.Hub.CancelSend(&a, id)
+	}
+	for _, kind := range []string{"poll", "event", "event_update", "event_cancel"} {
+		if obj, ok := fields[kind].(map[string]any); ok {
+			return s.nativeSend(ctx, a, args, act, kind, obj)
+		}
+	}
 	draftOnly, _ := fields["draft_only"].(bool)
 	delete(fields, "draft_only")
 	if args.str("draft_id") != "" {
@@ -548,6 +629,8 @@ func jobPermitted(p model.Permissions, name string) bool {
 		return p.WritePeople || p.SaveSummaries
 	case "circles":
 		return p.ReadMessages && p.ReadPeople
+	case "group":
+		return p.ReadMessages || p.RequestSend
 	case "send":
 		return p.RequestSend
 	case "send_status":
