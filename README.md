@@ -55,9 +55,9 @@ Circle send rules are **send freely**, **confirm in chat**, or **never**. The st
 ### First contact
 
 An AI can address a readable group's member by person ID or phone without an existing DM.
-New chats require approval in Limmr, except an own local foreground AI quoting your request that
-names the person or full number. Own AIs may also use a bare number explicitly quoted by you.
-Given/remote AIs and unattended work require approval; handoffs cannot start a chat outside their grant.
+Starting a new chat requires approval on your Mac or a one-time signed authorization from
+a host you registered in Limmr. Quoting your request alone cannot approve a first contact.
+An own AI can propose a number you specified in full. Handoffs cannot start a new chat.
 Hidden people/groups stay hidden, Never rules still apply, and reply access is not added. Text/files
 are supported; reactions/replies cannot start chats. The client verifies WhatsApp registration and
 resolves the phone address before sending; unavailable hidden-number mappings fail clearly.
