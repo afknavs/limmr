@@ -14,13 +14,13 @@ func (s *Service) NormalizeMapping(lid, pn string) error {
 	if !strings.HasSuffix(lid, "@lid") || !strings.HasSuffix(pn, "@s.whatsapp.net") {
 		return model.ErrInvalid
 	}
-	target := model.PersonID(pn)
-	if p, e := s.Hub.Owner(); e == nil && (model.Contains(p.JIDs, pn) || model.Contains(p.JIDs, lid)) {
-		target = "me"
-	}
 	var done string
 	if s.Hub.Repo.Get("normalized_pairs", lid, &done) == nil && done == pn {
 		return nil
+	}
+	target := model.PersonID(pn)
+	if p, e := s.Hub.Owner(); e == nil && (model.Contains(p.JIDs, pn) || model.Contains(p.JIDs, lid)) {
+		target = "me"
 	}
 	s.shared().mu.Lock()
 	defer s.shared().mu.Unlock()

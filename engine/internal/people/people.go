@@ -7,6 +7,7 @@ import (
 	"limmr/internal/hub"
 	"limmr/internal/model"
 	"reflect"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -55,25 +56,47 @@ type Change struct {
 func (s *Service) PutPerson(p model.Person) error {
 	s.shared().mu.Lock()
 	defer s.shared().mu.Unlock()
+	owner, names := s.directoryOwner()
+	_, err := s.putPerson(p, owner, names)
+	return err
+}
+
+func (s *Service) putPerson(p model.Person, owner *model.Person, names map[string]bool) (changedOwner bool, err error) {
+	if p.ID == "" {
+		return false, model.ErrInvalid
+	}
+	p = contactIdentity(p, owner)
+	var old model.Person
+	err = s.Hub.Repo.Get("people", p.ID, &old)
+	var previous *model.Person
+	if err == nil {
+		previous = &old
+	} else if err != model.ErrNotFound {
+		return false, err
+	}
+	p = mergeContact(p, previous, names)
+	if previous != nil && sameContact(p, old) {
+		return false, nil
+	}
+	return p.ID == "me" || old.ID == "me", s.Hub.Repo.Put("people", p.ID, p)
+}
+
+func contactIdentity(p model.Person, owner *model.Person) model.Person {
 	if !model.Named(p) && p.Label == "" && model.Named(model.Person{Name: p.PushName}) {
 		p.Name = p.PushName
 	}
-	if p.ID == "" {
-		return model.ErrInvalid
-	}
-	if owner, e := s.Hub.Owner(); e == nil {
+	if owner != nil {
 		for _, j := range p.JIDs {
 			if model.Contains(owner.JIDs, j) {
 				p.ID = "me"
 			}
 		}
 	}
-	var old model.Person
-	err := s.Hub.Repo.Get("people", p.ID, &old)
-	if err != nil && err != model.ErrNotFound {
-		return err
-	}
-	if err == nil {
+	return p
+}
+
+func mergeContact(p model.Person, old *model.Person, names map[string]bool) model.Person {
+	if old != nil {
 		for _, j := range old.JIDs {
 			if !model.Contains(p.JIDs, j) {
 				p.JIDs = append(p.JIDs, j)
@@ -93,7 +116,7 @@ func (s *Service) PutPerson(p model.Person) error {
 		}
 		p.Business = p.Business || old.Business
 		p.Broadcast = p.Broadcast || old.Broadcast
-		p.OtherNames = append([]string{}, old.OtherNames...)
+		p.OtherNames = slices.Clone(old.OtherNames)
 		for _, name := range []string{old.Name, old.PushName} {
 			if name != "" && name != p.Name && name != p.PushName && !model.Contains(p.OtherNames, name) {
 				p.OtherNames = append(p.OtherNames, name)
@@ -110,20 +133,17 @@ func (s *Service) PutPerson(p model.Person) error {
 		p.DetailSuggestions = old.DetailSuggestions
 	}
 	if p.ID != "me" {
-		names := s.ownerNames()
 		p.OtherNames = withoutOwnerNames(p.OtherNames, names)
 		if names[nameKey(p.PushName)] {
 			p.PushName = ""
 		}
 	}
-	if err == nil {
-		compare := p
-		compare.UpdatedAt = old.UpdatedAt
-		if dbutil.JSON(compare) == dbutil.JSON(old) {
-			return nil
-		}
-	}
-	return s.Hub.Repo.Put("people", p.ID, p)
+	return p
+}
+
+func sameContact(p, old model.Person) bool {
+	p.UpdatedAt = old.UpdatedAt
+	return reflect.DeepEqual(p, old) || dbutil.JSON(p) == dbutil.JSON(old)
 }
 func (s *Service) PutGroup(g model.Group) error { return s.Hub.Repo.Put("groups", g.JID, g) }
 func (s *Service) PutMembership(m model.Membership) error {

@@ -38,9 +38,12 @@ func OpenBaseStore(path string) (*Store, error) {
 func (s *Store) Close() error   { return s.DB.Close() }
 func (s *Store) Upgrade() error { return s.UpgradeTimed(nil) }
 func (s *Store) UpgradeTimed(observer startup.Observer) error {
-	return startup.Measure(observer, "migration.messages", func() error { return s.upgrade(observer) })
+	return s.UpgradeSteps(observer.Step)
 }
-func (s *Store) upgrade(observer startup.Observer) error {
+func (s *Store) UpgradeSteps(step startup.Stepper) error {
+	return step("migration.messages", func() error { return s.upgrade(step) })
+}
+func (s *Store) upgrade(step startup.Stepper) error {
 	_, e := s.DB.Exec(`CREATE TABLE IF NOT EXISTS engine_meta(key TEXT PRIMARY KEY,value TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS native_messages(chat TEXT,id TEXT,kind TEXT,payload TEXT,available INTEGER,PRIMARY KEY(chat,id));
  CREATE TABLE IF NOT EXISTS native_event_edits(chat TEXT,id TEXT,sender TEXT,payload TEXT,at INTEGER,update_id TEXT,PRIMARY KEY(chat,id,sender));
@@ -98,7 +101,7 @@ func (s *Store) upgrade(observer startup.Observer) error {
 		return e
 	}
 	if complete == 0 {
-		return startup.Measure(observer, "migration.messages.search_backfill", s.Rebuild)
+		return step("migration.messages.search_backfill", s.Rebuild)
 	}
 	return nil
 }

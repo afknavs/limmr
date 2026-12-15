@@ -5,14 +5,16 @@ The printable [setup guide](pdf/Limmr-Setup-Guide.pdf) follows the same steps wi
 
 ## 1. Install on your Mac
 
-1. Open this repository's **Releases** page on GitHub and download the Limmr DMG for your Mac when a beta release is available. Use the release linked from the repository, rather than a third-party mirror.
-2. Open the DMG and drag **Limmr** into **Applications**. Open it from there.
-3. The beta is self-signed. If macOS blocks it, right-click Limmr in Applications and choose **Open**. If needed, try opening it once, then go to **System Settings → Privacy & Security → Open Anyway** and confirm. Follow macOS's security prompts; do not disable Gatekeeper.
+1. Check **Apple menu → About This Mac** for an Apple silicon chip (M-series) and macOS 26 or newer. Download the file ending in **-arm64.dmg** from the [latest Limmr release](https://github.com/afknavs/limmr/releases/latest).
+2. Open the DMG, drag **Limmr** into **Applications**, eject the disk image and open Limmr from Applications.
+3. The beta is ad-hoc signed and has no Apple notarization. If macOS blocks the first launch, check that you downloaded it from the release above. Only if you trust that download, go to **System Settings → Privacy & Security → Open Anyway** and confirm. Keep Gatekeeper enabled.
 4. Allow Limmr under **System Settings → General → Login Items** when asked. Its helper keeps your connections available after you close the window. If macOS requires approval, allow it and return to Limmr.
 
 ## 2. Try the demo, then link WhatsApp
 
-Choose demo/sample mode first to explore invented chats without pairing or granting AI access.
+Choose **Explore with sample data** on the welcome screen to try Home, People and Tasks with invented chats. You can stop here without linking WhatsApp or connecting an AI.
+
+To leave the demo, turn off **Settings → Advanced → Explore with sample data**. If setup doesn't reopen, choose **Set up Limmr…** on that same page.
 When you are ready, start setup in Limmr. On your phone, open **WhatsApp → Settings → Linked devices → Link a device** (on Android, Linked devices may be in the overflow menu). Scan Limmr's QR code. Let the first history sync finish; an expired QR needs a fresh code.
 
 Limmr keeps the linked-device session, messages, people map, permissions and activity on your Mac. There is no Limmr-hosted message database. WhatsApp still uses its own service. An AI receives the conversations its permissions allow and may process them at its provider. Revoking access stops future reads; it cannot recall data already received. Optional pairing with another Limmr engine syncs selected owner knowledge, not WhatsApp history or credentials; see [Connecting](CONNECTING.md).

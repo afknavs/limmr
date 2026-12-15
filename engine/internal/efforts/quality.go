@@ -574,6 +574,10 @@ func consolidateCooperatively(cs []*cluster, ambient map[string]bool, yield func
 			if sharedChat && !continuous || len(chats) > maxEffortChats {
 				continue
 			}
+			// Consolidation must not undo the gap check in the incremental grouper.
+			if !sharedChat && staleGroupMatch(dest, c.ms[0]) {
+				continue
+			}
 			first, last := dest.ms[0].Timestamp, dest.ms[len(dest.ms)-1].Timestamp
 			if c.ms[0].Timestamp.Before(first) {
 				first = c.ms[0].Timestamp

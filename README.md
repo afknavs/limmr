@@ -6,9 +6,9 @@ Pronounced “limmer”. Limmr brings your people, groups, tasks and AI activity
 
 ## Get started
 
-1. Download the Mac DMG from [Releases](https://github.com/afknavs/limmr/releases), drag Limmr to Applications and open it. The beta is ad-hoc signed and not notarized; if macOS blocks the first launch, use **System Settings → Privacy & Security → Open Anyway**.
-2. Follow the [setup guide PDF](docs/pdf/Limmr-Setup-Guide.pdf) or [step-by-step guide](docs/SETUP.md). Try the invented demo, then link WhatsApp and choose **Connect an AI**.
-3. Review your AI's access and use **Copy setup prompt** to let it finish connecting.
+1. On an Apple silicon Mac running macOS 26 or newer, download the **-arm64.dmg** from the [latest release](https://github.com/afknavs/limmr/releases/latest). Drag Limmr to Applications and open it. The beta is ad-hoc signed and has no Apple notarization. See the [first launch instructions](docs/SETUP.md) if macOS blocks it.
+2. Choose **Explore with sample data**. You can test the app without linking WhatsApp or connecting an AI.
+3. When ready, turn off sample data in **Settings → Advanced**. Follow the [setup guide](docs/SETUP.md) to link WhatsApp, connect one AI and review its permissions. Keep sending off for a read-only test.
 
 Paste this into your AI to begin:
 

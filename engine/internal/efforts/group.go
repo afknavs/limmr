@@ -70,6 +70,22 @@ func workAnchor(m model.Message) bool {
 	return (m.MediaType == "document" && goodFile(m.Filename)) || linkPattern.MatchString(m.Content) || messageDue(m) != nil
 }
 
+// Repeated project words alone cannot bring a new group into dormant
+// work. Quotes are chat-scoped, so a matching message ID in another
+// group is not a reply. Keep same-chat and direct-message rules intact.
+func staleGroupMatch(c *cluster, m model.Message) bool {
+	if m.Timestamp.Sub(c.ms[len(c.ms)-1].Timestamp) <= 14*24*time.Hour ||
+		!strings.HasSuffix(m.ChatJID, "@g.us") || c.chats[m.ChatJID] {
+		return false
+	}
+	for chat := range c.chats {
+		if strings.HasSuffix(chat, "@g.us") {
+			return !overlap(c.artefacts, artefacts(m))
+		}
+	}
+	return false
+}
+
 func relatedTopic(a, ap, b, bp map[string]bool, anchored bool) bool {
 	if !anchored {
 		return false
@@ -240,7 +256,7 @@ func (g *grouper) addChecked(ms []model.Message, filtered bool) {
 			if follow && lastChat[m.ChatJID] == i && m.Timestamp.Sub(c.ms[len(c.ms)-1].Timestamp) < 24*time.Hour {
 				s = max(s, 1)
 			}
-			if s < 0 || (!withinBounds(c, m, g.ambient, false) && !withinBounds(c, m, g.ambient, quotedContinuity || continuousMessage(c, m, body))) {
+			if s < 0 || staleGroupMatch(c, m) || (!withinBounds(c, m, g.ambient, false) && !withinBounds(c, m, g.ambient, quotedContinuity || continuousMessage(c, m, body))) {
 				continue
 			}
 			if s > score || (s == score && (best < 0 || i < best)) {

@@ -40,6 +40,9 @@ func OpenBase(path string) (*Repo, error) {
 }
 
 func (r *Repo) Migrate(observer startup.Observer) error {
+	return r.MigrateSteps(observer.Step, nil)
+}
+func (r *Repo) MigrateSteps(step startup.Stepper, progress func()) error {
 	for _, migration := range []struct {
 		name string
 		run  func() error
@@ -55,7 +58,7 @@ func (r *Repo) Migrate(observer startup.Observer) error {
 		}},
 		{"migration.updates", r.migrateUpdates},
 		{"migration.plain_sends", r.migratePlainSends},
-		{"migration.people_index", r.indexPeople},
+		{"migration.people_index", func() error { return r.indexPeople(progress) }},
 		{"migration.draft_index", func() error {
 			_, err := r.DB.Exec(`CREATE INDEX IF NOT EXISTS n1_draft_key ON objects(json_extract(data,'$.agent_id'),json_extract(data,'$.key'),json_extract(data,'$.created_at')) WHERE bucket='drafts'; CREATE INDEX IF NOT EXISTS n1_draft_message ON objects(json_extract(data,'$.chat_jid'),json_extract(data,'$.message_id')) WHERE bucket='drafts';`)
 			return err
@@ -77,7 +80,7 @@ func (r *Repo) Migrate(observer startup.Observer) error {
 		{"migration.task_previews", r.migrateTaskPreviews},
 		{"migration.task_cover_protocol", r.migrateTaskCoverProtocol},
 	} {
-		if err := startup.Measure(observer, migration.name, migration.run); err != nil {
+		if err := step(migration.name, migration.run); err != nil {
 			return err
 		}
 	}

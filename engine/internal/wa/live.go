@@ -58,6 +58,10 @@ type Live struct {
 }
 
 func NewLive(home string, m *Store, d DirectorySink) (*Live, error) {
+	return NewLiveWithProgress(context.Background(), home, m, d, nil)
+}
+
+func NewLiveWithProgress(ctx context.Context, home string, m *Store, d DirectorySink, progress func()) (*Live, error) {
 	path := filepath.Join(home, "session.db")
 	f, e := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0600)
 	if e != nil {
@@ -68,11 +72,11 @@ func NewLive(home string, m *Store, d DirectorySink) (*Live, error) {
 		return nil, e
 	}
 	u := url.URL{Scheme: "file", Path: path}
-	c, e := sqlstore.New(context.Background(), "sqlite3", u.String()+"?_foreign_keys=on&_busy_timeout=10000", waLog.Noop)
+	c, e := sqlstore.New(ctx, "sqlite3", u.String()+"?_foreign_keys=on&_busy_timeout=10000", waLog.Noop)
 	if e != nil {
 		return nil, e
 	}
-	dev, e := c.GetFirstDevice(context.Background())
+	dev, e := c.GetFirstDevice(ctx)
 	if e != nil {
 		c.Close()
 		return nil, e
@@ -87,7 +91,12 @@ func NewLive(home string, m *Store, d DirectorySink) (*Live, error) {
 	_ = m.DB.QueryRow("SELECT value FROM engine_meta WHERE key='history_complete'").Scan(&complete)
 	l.syncDone = complete == "true"
 	if dev.ID != nil {
-		if e = l.loadDirectory(context.Background()); e != nil {
+		if sink, ok := d.(interface{ OfflineDirectory() DirectorySink }); ok {
+			l.Directory = sink.OfflineDirectory()
+		}
+		e = l.loadDirectory(ctx, progress)
+		l.Directory = d
+		if e != nil {
 			l.Close()
 			return nil, e
 		}
@@ -324,7 +333,7 @@ func (l *Live) event(evt any) {
 			_ = l.Client.FetchAppState(ctx, appstate.WAPatchCriticalUnblockLow, false, true)
 			var done string
 			_ = l.Messages.DB.QueryRow("SELECT value FROM engine_meta WHERE key='p1_names_backfilled'").Scan(&done)
-			if done != "true" && l.loadDirectory(ctx) == nil {
+			if done != "true" && l.loadDirectory(ctx, nil) == nil {
 				_, _ = l.Messages.DB.Exec("INSERT OR REPLACE INTO engine_meta VALUES('p1_names_backfilled','true')")
 			}
 		}()

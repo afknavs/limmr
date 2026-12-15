@@ -10,6 +10,13 @@ import (
 
 func nameKey(v string) string { return strings.ToLower(strings.Join(strings.Fields(v), " ")) }
 func (s *Service) ownerNames() map[string]bool {
+	_, names := s.directoryOwner()
+	return names
+}
+
+// OwnerProfile includes the resolved owner person, including their saved aliases.
+func (s *Service) directoryOwner() (*model.Person, map[string]bool) {
+	profile := s.Hub.OwnerProfile()
 	names := map[string]bool{}
 	add := func(v string) {
 		if k := nameKey(v); k != "" && k != "you" {
@@ -17,13 +24,13 @@ func (s *Service) ownerNames() map[string]bool {
 		}
 	}
 	add(s.Hub.Settings().Owner)
-	add(s.Hub.OwnerProfile().Name)
-	if owner, e := s.Hub.Owner(); e == nil {
+	add(profile.Name)
+	if owner := profile.Person; owner != nil {
 		for _, v := range append([]string{owner.Name, owner.PushName, owner.Label}, owner.OtherNames...) {
 			add(v)
 		}
 	}
-	return names
+	return profile.Person, names
 }
 func withoutOwnerNames(values []string, names map[string]bool) []string {
 	out := values[:0]

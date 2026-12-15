@@ -11,8 +11,15 @@ import (
 
 // Load the copied session's contacts and legacy group cache before connecting.
 // This reads only Limmr's own session store, never a source session path.
-func (l *Live) loadDirectory(ctx context.Context) error {
-	if e := l.normalizeStoredLIDs(ctx); e != nil {
+func (l *Live) loadDirectory(ctx context.Context, progress func()) error {
+	completed := 0
+	advance := func() {
+		completed++
+		if progress != nil && completed%100 == 0 {
+			progress()
+		}
+	}
+	if e := l.normalizeStoredLIDs(ctx, advance); e != nil {
 		return e
 	}
 	if l.Directory == nil {
@@ -20,9 +27,16 @@ func (l *Live) loadDirectory(ctx context.Context) error {
 	}
 	contacts, e := l.Client.Store.Contacts.GetAllContacts(ctx)
 	if e != nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
 		return fmt.Errorf("contact cache unavailable")
 	}
+	matcher, _ := l.Directory.(interface{ UnchangedContact(model.Person) bool })
 	for jid, c := range contacts {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		canonical := l.resolve(ctx, jid, types.EmptyJID)
 		// A LID push-name must not race the phone contact's saved name during
 		// map iteration. Prefer the resolved phone contact when it is cached.
@@ -51,18 +65,22 @@ func (l *Live) loadDirectory(ctx context.Context) error {
 		if canonical != jid.ToNonAD() {
 			aliases = append(aliases, jid.ToNonAD().String())
 		}
-		if e = l.Directory.PutPerson(model.Person{ID: model.PersonID(canonical.String()), JIDs: aliases, Name: name, Business: c.BusinessName != "", Broadcast: canonical.Server == "newsletter" || canonical.Server == "broadcast", PushName: c.PushName, UpdatedAt: time.Now().UTC()}); e != nil {
-			return e
+		person := model.Person{ID: model.PersonID(canonical.String()), JIDs: aliases, Name: name, Business: c.BusinessName != "", Broadcast: canonical.Server == "newsletter" || canonical.Server == "broadcast", PushName: c.PushName, UpdatedAt: time.Now().UTC()}
+		if matcher == nil || !matcher.UnchangedContact(person) {
+			if e = l.Directory.PutPerson(person); e != nil {
+				return e
+			}
 		}
+		advance()
 	}
 	var tables int
-	if e = l.Messages.DB.QueryRow("SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name IN ('wa_groups','wa_group_participants')").Scan(&tables); e != nil {
+	if e = l.Messages.DB.QueryRowContext(ctx, "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name IN ('wa_groups','wa_group_participants')").Scan(&tables); e != nil {
 		return e
 	}
 	if tables != 2 {
 		return nil
 	}
-	rows, e := l.Messages.DB.Query("SELECT jid,COALESCE(name,''),COALESCE(topic,''),COALESCE(participant_count,0) FROM wa_groups")
+	rows, e := l.Messages.DB.QueryContext(ctx, "SELECT jid,COALESCE(name,''),COALESCE(topic,''),COALESCE(participant_count,0) FROM wa_groups")
 	if e != nil {
 		return e
 	}
@@ -74,13 +92,14 @@ func (l *Live) loadDirectory(ctx context.Context) error {
 			return e
 		}
 		groups = append(groups, g)
+		advance()
 	}
 	e = rows.Err()
 	rows.Close()
 	if e != nil {
 		return e
 	}
-	rows, e = l.Messages.DB.Query("SELECT group_jid,jid,COALESCE(phone_jid,''),COALESCE(lid,''),COALESCE(is_admin,0),COALESCE(is_super_admin,0) FROM wa_group_participants")
+	rows, e = l.Messages.DB.QueryContext(ctx, "SELECT group_jid,jid,COALESCE(phone_jid,''),COALESCE(lid,''),COALESCE(is_admin,0),COALESCE(is_super_admin,0) FROM wa_group_participants")
 	if e != nil {
 		return e
 	}
@@ -96,6 +115,7 @@ func (l *Live) loadDirectory(ctx context.Context) error {
 			return e
 		}
 		members = append(members, r)
+		advance()
 	}
 	e = rows.Err()
 	rows.Close()
@@ -104,6 +124,10 @@ func (l *Live) loadDirectory(ctx context.Context) error {
 	}
 	ms := []model.Membership{}
 	for _, r := range members {
+		advance()
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		lid, _ := types.ParseJID(r.lid)
 		pn, _ := types.ParseJID(r.pn)
 		if lid.Server == types.HiddenUserServer && pn.Server == types.DefaultUserServer {
@@ -127,6 +151,11 @@ func (l *Live) loadDirectory(ctx context.Context) error {
 		}
 	}
 	if sink, ok := l.Directory.(interface {
+		ReplaceGroupsWithProgress(context.Context, []model.Group, []model.Membership, func()) error
+	}); ok {
+		return sink.ReplaceGroupsWithProgress(ctx, groups, ms, advance)
+	}
+	if sink, ok := l.Directory.(interface {
 		ReplaceGroups(context.Context, []model.Group, []model.Membership) error
 	}); ok {
 		return sink.ReplaceGroups(ctx, groups, ms)
@@ -136,8 +165,8 @@ func (l *Live) loadDirectory(ctx context.Context) error {
 
 // Normalize legacy chats and group senders even if they have no contact entry.
 // Query only our own copied message/session stores, before any network connect.
-func (l *Live) normalizeStoredLIDs(ctx context.Context) error {
-	rows, err := l.Messages.DB.Query("SELECT jid FROM chats WHERE jid LIKE '%@lid' UNION SELECT sender FROM messages WHERE sender LIKE '%@lid' OR sender NOT LIKE '%@%'")
+func (l *Live) normalizeStoredLIDs(ctx context.Context, advance func()) error {
+	rows, err := l.Messages.DB.QueryContext(ctx, "SELECT jid FROM chats WHERE jid LIKE '%@lid' UNION SELECT sender FROM messages WHERE sender LIKE '%@lid' OR sender NOT LIKE '%@%'")
 	if err != nil {
 		return err
 	}
@@ -148,6 +177,7 @@ func (l *Live) normalizeStoredLIDs(ctx context.Context) error {
 			rows.Close()
 			return err
 		}
+		advance()
 		if !strings.Contains(raw, "@") {
 			raw += "@lid"
 		}
@@ -161,7 +191,11 @@ func (l *Live) normalizeStoredLIDs(ctx context.Context) error {
 		return err
 	}
 	for _, j := range js {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		l.resolve(ctx, j, types.EmptyJID)
+		advance()
 	}
 	return nil
 }

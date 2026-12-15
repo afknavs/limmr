@@ -8,12 +8,14 @@ import (
 	"net/http"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
 // State publishes the full API atomically, after all migrations and warmups.
 // Its health path never takes a database lock, even during a long backfill.
 type State struct {
+	heartbeat       atomic.Int64
 	mu              sync.RWMutex
 	stage           string
 	progress        uint64
@@ -24,9 +26,14 @@ type State struct {
 }
 
 func New(port int, control, status string, logger *log.Logger) *State {
-	return &State{stage: "stores", port: port, control: control, status: status, logger: logger}
+	s := &State{stage: "stores", port: port, control: control, status: status, logger: logger}
+	s.Beat()
+	return s
 }
+func (s *State) Beat()               { s.heartbeat.Store(time.Now().UnixNano()) }
+func (s *State) LastBeat() time.Time { return time.Unix(0, s.heartbeat.Load()) }
 func (s *State) Observe(stage string, elapsed time.Duration) {
+	s.Beat()
 	if elapsed == 0 {
 		s.mu.Lock()
 		s.stage = stage

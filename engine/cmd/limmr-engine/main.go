@@ -42,7 +42,7 @@ func main() {
 		}
 		return
 	}
-	if e := run(); e != nil {
+	if e := run(); e != nil && !errors.Is(e, context.Canceled) {
 		var networkError *net.OpError
 		if errors.As(e, &networkError) {
 			fmt.Fprintln(os.Stderr, "Limmr could not open its loopback listener in this environment.")
@@ -109,30 +109,29 @@ func run() error {
 	if e != nil {
 		return e
 	}
-	var heartbeat atomic.Int64
-	heartbeat.Store(time.Now().UnixNano())
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
 	stages := startup.New(*port, control, status, logger)
+	step := startup.Stepper(stages.Step).WithContext(ctx)
 	var repo *hub.Repo
-	e = stages.Step("hub.open", func() (err error) { repo, err = hub.OpenBase(filepath.Join(home, "hub.db")); return })
+	e = step("hub.open", func() (err error) { repo, err = hub.OpenBase(filepath.Join(home, "hub.db")); return })
 	if e != nil {
 		return e
 	}
 	defer repo.Close()
 	var messages *wa.Store
-	e = stages.Step("messages.open", func() (err error) { messages, err = wa.OpenBaseStore(filepath.Join(home, "messages.db")); return })
+	e = step("messages.open", func() (err error) { messages, err = wa.OpenBaseStore(filepath.Join(home, "messages.db")); return })
 	if e != nil {
 		return e
 	}
 	defer func() { _ = messages.Close() }()
 	// The listener can answer authenticated readiness before any data backfill.
 	// plan-refresh is a command, not a service, and must never bind a port.
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
 	var httpServer *http.Server
 	errCh := make(chan error, 1)
 	if !planOnly {
 		var ln net.Listener
-		e = stages.Step("listener", func() (err error) { ln, err = net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", *port)); return })
+		e = step("listener", func() (err error) { ln, err = net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", *port)); return })
 		if e != nil {
 			return e
 		}
@@ -141,22 +140,22 @@ func run() error {
 		go func() { errCh <- httpServer.Serve(ln) }()
 		logger.Print("INFO local listener ready")
 		watchdog := health.Watchdog{Home: home, URL: fmt.Sprintf("http://127.0.0.1:%d", *port), Token: control, Logger: logger,
-			Beat: func() time.Time { return time.Unix(0, heartbeat.Load()) }}
+			Beat: stages.LastBeat}
 		go watchdog.Run(ctx)
 	}
 	// All migrations/warmups run behind the startup handler, on the initializing
 	// goroutine. No application or MCP request can observe a partially migrated store.
-	if e = repo.Migrate(stages.Observe); e != nil {
+	if e = repo.MigrateSteps(step, stages.Beat); e != nil {
 		return e
 	}
-	if err := stages.Step("storage.maintenance", func() error { return repo.PrepareSyncStorage(ctx) }); err != nil {
+	if err := step("storage.maintenance", func() error { return repo.PrepareSyncStorage(ctx) }); err != nil {
 		logger.Print("WARN sync storage maintenance deferred; saved progress will resume")
 	}
-	if e = messages.UpgradeTimed(stages.Observe); e != nil {
+	if e = messages.UpgradeSteps(step); e != nil {
 		return e
 	}
 	var h *hub.Service
-	if e = stages.Step("warmup.hub", func() error { h = hub.New(repo, messages, home); return nil }); e != nil {
+	if e = step("warmup.hub", func() error { h = hub.New(repo, messages, home); return nil }); e != nil {
 		return e
 	}
 	syncService, e := knowledgeSync.New(repo, home, h.Now)
@@ -198,14 +197,14 @@ func run() error {
 		wo.Clock = demo.WatchClock{}
 	}
 	var watchesService *watches.Service
-	if e = stages.Step("warmup.watches", func() (err error) { watchesService, err = watches.New(h, p, wo); return }); e != nil {
+	if e = step("warmup.watches", func() (err error) { watchesService, err = watches.New(h, p, wo); return }); e != nil {
 		return e
 	}
 	watchesService.Engine.MayRunAutomations = syncService.MayRunAutomations
 	defer watchesService.Engine.Close()
 	mc.Watches = watchesService
 	taskService := mc.TaskService()
-	if e = stages.Step("tasks.protocol_v1", func() error { return taskService.ApplyApprovedProtocolPass(ctx, logger) }); e != nil {
+	if e = step("tasks.protocol_v1", func() error { return taskService.ApplyApprovedProtocolPass(ctx, logger) }); e != nil {
 		return fmt.Errorf("protocol_v1: %w", e)
 	}
 	if *demoMode {
@@ -222,7 +221,7 @@ func run() error {
 			return e
 		}
 	} else {
-		e = stages.Step("warmup.whatsapp", func() (err error) { live, err = wa.NewLive(home, messages, p); return })
+		e = step("warmup.whatsapp", func() (err error) { live, err = wa.NewLiveWithProgress(ctx, home, messages, p, stages.Beat); return })
 		if e != nil {
 			return e
 		}
@@ -346,16 +345,20 @@ func run() error {
 	server := &api.Server{Knowledge: syncService, Avatars: avatars, Hub: h, People: p, MCP: mc, Link: link, Health: hs, Remote: rem, Migration: migration, Port: *port, ControlToken: control, StatusToken: status, Context: ctx, Gate: gate}
 	// Stop serving before initialization-owned services close on every exit path.
 	defer httpServer.Close()
-	if e = stages.Step("warmup.people", func() error { _, err := p.People(nil, ""); return err }); e != nil {
+	if e = step("warmup.people", func() error { _, err := p.People(nil, ""); return err }); e != nil {
 		return e
 	}
-	if e = stages.Step("warmup.circles", func() error { _, err := (&circles.Service{Hub: h, People: p}).List(nil); return err }); e != nil {
+	if e = step("warmup.circles", func() error { _, err := (&circles.Service{Hub: h, People: p}).List(nil); return err }); e != nil {
 		return e
 	}
-	if e = stages.Step("remote.start", rem.Start); e != nil {
+	if e = step("remote.start", rem.Start); e != nil {
 		logger.Print("WARN remote listener unavailable")
 	}
-	stages.Ready(server.Handler())
+	handler := server.Handler()
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	stages.Ready(handler)
 	logger.Print("INFO engine ready")
 	taskDone := make(chan struct{})
 	go func() {
@@ -389,7 +392,25 @@ func run() error {
 	defer pulse.Stop()
 	ticker := time.NewTicker(time.Minute)
 	defer ticker.Stop()
+	var maintenance maintenancePass
+	defer maintenance.workers.Wait()
 	lastStats := time.Time{}
+	runMaintenance := func() {
+		start := time.Now()
+		gate.RLock()
+		_ = h.Expire()
+		_ = h.Retain()
+		h.PruneOutbox()
+		_ = health.TrimLog(filepath.Join(home, "logs", "engine.log"), 20<<20, 5<<20)
+		if h.Now().Sub(lastStats) >= 24*time.Hour {
+			_ = p.CacheStats()
+			lastStats = h.Now()
+		}
+		gate.RUnlock()
+		if elapsed := time.Since(start); elapsed > 30*time.Second {
+			logger.Printf("WARN minute maintenance took %s", elapsed)
+		}
+	}
 	for {
 		select {
 		case <-ctx.Done():
@@ -404,19 +425,22 @@ func run() error {
 			}
 			return err
 		case <-pulse.C:
-			heartbeat.Store(time.Now().UnixNano())
+			stages.Beat()
 		case <-ticker.C:
-			heartbeat.Store(time.Now().UnixNano())
-			gate.RLock()
-			_ = h.Expire()
-			_ = h.Retain()
-			h.PruneOutbox()
-			_ = health.TrimLog(filepath.Join(home, "logs", "engine.log"), 20<<20, 5<<20)
-			if h.Now().Sub(lastStats) >= 24*time.Hour {
-				_ = p.CacheStats()
-				lastStats = h.Now()
-			}
-			gate.RUnlock()
+			stages.Beat()
+			maintenance.tryStart(runMaintenance)
 		}
+	}
+}
+
+// The main loop alone starts passes and joins the final pass before stores close.
+type maintenancePass struct {
+	running atomic.Bool
+	workers sync.WaitGroup
+}
+
+func (m *maintenancePass) tryStart(work func()) {
+	if m.running.CompareAndSwap(false, true) {
+		m.workers.Go(func() { defer m.running.Store(false); work() })
 	}
 }

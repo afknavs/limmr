@@ -55,8 +55,10 @@ struct RedesignTests {
   }
 
   @MainActor @Test func leavingSamplesClearsEveryEntity() async {
-    let store = AppStore(demo: true, snapshot: true)
-    await store.refresh()
+    let store = AppStore(demo: false, snapshot: true, backend: EmptyBackend())
+    store.showSetup = true
+    await store.useSampleData(true)
+    #expect(store.demo && !store.showSetup)
     #expect(!store.people.isEmpty && !store.agents.isEmpty)
     await store.useSampleData(false, realBackend: EmptyBackend())
     #expect(!store.demo && store.status?.linked == false)

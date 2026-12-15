@@ -877,6 +877,16 @@ func (s *Service) callLegacy(ctx context.Context, a model.Agent, name string, ar
 		if e != nil {
 			return nil, e
 		}
+		// A transfer may outlast the grant. Recheck before returning a path
+		// or creating a single-use URL, including for a scoped handoff.
+		current, e := s.Hub.Agent(a.ID)
+		if e != nil || !current.Enabled || current.Transport != a.Transport || s.Hub.CheckAccess(current) != nil {
+			return nil, model.ErrForbidden
+		}
+		a, e = s.Hub.RunScope(ctx, current)
+		if e != nil || !a.Permissions.DownloadMedia || !s.Hub.CanChat(&a, chat) {
+			return nil, model.ErrForbidden
+		}
 		act.Kind = "media"
 		act.MessageIDs = []string{args.str("message_id")}
 		act.Count = 1

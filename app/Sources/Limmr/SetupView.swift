@@ -31,6 +31,13 @@ struct SetupView: View {
           .accessibilityLabel("Step \(flow.step.rawValue + 1) of \(SetupFlow.Step.allCases.count)")
           content
           if !pinnedFooter { footer }
+          if flow.step == .welcome && !showingAbout {
+            Button("Explore with sample data") {
+              Task { await store.useSampleData(true) }
+            }
+            .buttonStyle(NativeGlassButtonStyle())
+            .accessibilityHint("Try Limmr without linking WhatsApp.")
+          }
         }
         .multilineTextAlignment(.center)
         .frame(maxWidth: 520)

@@ -11,7 +11,36 @@ import (
 )
 
 const ToolTimeout = 20 * time.Second
+const MediaTimeout = 5 * time.Minute
 const SlowToolThreshold = 2 * time.Second
+
+// Use the same budget for a legacy action whether invoked directly or via
+// more. A draft confirmation can carry a file without repeating its source.
+// Keep the caller's cancellation and any shorter configured limit in force.
+func toolBudget(name string, args Args) time.Duration {
+	if name == "more" {
+		name = args.str("action")
+		args, _ = args["args"].(map[string]any)
+	}
+	switch name {
+	case "download_media", "send_file", "send_draft":
+		return MediaTimeout
+	case "send", "notify_me":
+		if hasSource(args) || args.str("draft_id") != "" {
+			return MediaTimeout
+		}
+	case "upload_attachment":
+		if args["url"] != nil || args["file"] != nil || args["path"] != nil {
+			return MediaTimeout
+		}
+	case "get_updates":
+		// A valid 25-second long poll also needs time to produce its reply.
+		if wait := args.num("wait_seconds", 0); wait > 0 && wait <= 25 {
+			return max(ToolTimeout, time.Duration(wait+5)*time.Second)
+		}
+	}
+	return ToolTimeout
+}
 
 type phaseKey struct{}
 type callPhase struct{ value atomic.Value }
@@ -27,9 +56,9 @@ func phase(ctx context.Context, part string) {
 // A cancelled worker cannot resume later and commit a queued database mutation.
 func (s *Service) Call(ctx context.Context, id, name string, args Args) (any, error) {
 	started := time.Now()
-	timeout := s.ToolCallTimeout
-	if timeout <= 0 || timeout > ToolTimeout {
-		timeout = ToolTimeout
+	timeout := toolBudget(name, args)
+	if s.ToolCallTimeout > 0 {
+		timeout = min(timeout, s.ToolCallTimeout)
 	}
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
@@ -98,7 +127,7 @@ func (s *Service) Call(ctx context.Context, id, name string, args Args) (any, er
 func (s *Service) deadlineError(part string) error {
 	advice := "The local query took too long. Retry with a smaller chat, circle or message limit; check Limmr Health if it repeats."
 	if part == "bridge" {
-		advice = "The bridge or attachment operation took too long. Check Limmr Health and connection, then retry."
+		advice = "The bridge or attachment operation took too long. Check Limmr Health and connection, then check send_status before retrying a send."
 		if s.Link == nil {
 			advice = "WhatsApp is offline or unlinked. Open Limmr and reconnect, then check send_status before retrying a send."
 		} else if _, connected, _ := s.Link.Connection(); !connected {

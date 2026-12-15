@@ -96,7 +96,7 @@ func TestOfflineStartupNormalizesBareGroupSenders(t *testing.T) {
 	group := "120363000001@g.us"
 	check(t, l.Messages.PutChat(model.Chat{JID: group}))
 	check(t, l.Messages.PutMessage(model.Message{ID: "legacy", ChatJID: group, Sender: "900000001", Content: "Invented", Timestamp: time.Now()}))
-	check(t, l.normalizeStoredLIDs(context.Background()))
+	check(t, l.normalizeStoredLIDs(context.Background(), func() {}))
 	ms, e := l.Messages.Messages(Query{Chat: group}, []string{group})
 	check(t, e)
 	if len(ms) != 1 || ms[0].Sender != phone {
@@ -205,7 +205,7 @@ func TestCopiedDirectoryResolvesNamesAliasesAndCachedMembership(t *testing.T) {
 	l.Directory = d
 	_, e := l.Messages.DB.Exec("CREATE TABLE wa_groups(jid TEXT,name TEXT,topic TEXT,participant_count INTEGER);CREATE TABLE wa_group_participants(group_jid TEXT,jid TEXT,phone_jid TEXT,lid TEXT,is_admin BOOLEAN,is_super_admin BOOLEAN);INSERT INTO wa_groups VALUES('120363000001@g.us','Design Club','Invented',1);INSERT INTO wa_group_participants VALUES('120363000001@g.us',?,?,?,1,0)", phone, phone, lid)
 	check(t, e)
-	check(t, l.loadDirectory(context.Background()))
+	check(t, l.loadDirectory(context.Background(), nil))
 	for _, p := range d.people {
 		if p.ID != model.PersonID(phone) || p.Name != "Maya Rao" {
 			t.Fatal("LID contact overrode canonical saved name")
